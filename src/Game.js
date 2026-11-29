@@ -1,332 +1,510 @@
 import { Player } from "./Player.js";
 import { ObstacleManager } from "./Obstacles.js";
+import { Terrain } from "./Terrain.js";
+import { ParticleSystem } from "./Particles.js";
 import { UI } from "./UI.js";
 import { PoseController } from "./PoseController.js";
 
+const BEST_SCORE_KEY = "snowboard_pose_best_score_v2";
+
 export class Game {
-  constructor(
-    canvasId,
-    videoId,
-    scoreId,
-    gameOverId,
-    instructionModalId,
-    confirmInstructionsButtonId,
-    countdownElementId,
-    countdownTextId,
-    waitingMessageId // Add new ID
-  ) {
+  constructor(canvasId, videoId) {
     this.canvas = document.getElementById(canvasId);
     this.ctx = this.canvas.getContext("2d");
-    this.videoElementId = videoId; // Store ID for PoseController
+    this.videoElementId = videoId;
 
-    this.ui = new UI(
-      scoreId,
-      gameOverId,
-      instructionModalId,
-      countdownElementId,
-      countdownTextId,
-      waitingMessageId // Pass new ID to UI
-    );
-    this.confirmInstructionsButton = document.getElementById(
-      confirmInstructionsButtonId
-    );
+    this.ui = new UI();
 
-    this.player = null; // Initialized after resize
-    this.obstacleManager = null; // Initialized after resize
-    this.poseController = null; // Initialized async
+    // Logical CSS dimensions (with Retina DPR backing scale)
+    this.viewWidth = window.innerWidth;
+    this.viewHeight = window.innerHeight;
+    this.dpr = 1;
 
+    // World & game entities
+    this.terrain = null;
+    this.player = null;
+    this.obstacleManager = null;
+    this.particles = new ParticleSystem();
+    this.poseController = null;
+
+    // Control mode: "camera" or "keyboard"
+    this.controlMode = "camera";
+    this.cameraReady = false;
+    this.keys = {
+      left: false,
+      right: false,
+      up: false,
+      down: false,
+    };
+
+    // Run stats & state
     this.score = 0;
+    this.bonusScore = 0;
+    this.bestScore = Number(localStorage.getItem(BEST_SCORE_KEY) || 0);
     this.distanceTraveled = 0;
+    this.topSpeedKmh = 0;
+    this.closeCalls = 0;
+
     this.gameOver = false;
+    this.gameStarted = false;
     this.gameLoopId = null;
-    this.gameStarted = false; // Flag to prevent game loop before countdown
+    this.lastFrameTime = 0;
+
+    // Timers & camera effects
     this.poseCheckInterval = null;
+    this.countdownInterval = null;
+    this.crashOverlayTimeout = null;
+    this.shakeTimer = 0;
+    this.shakeMagnitude = 0;
+    this.sprayAccum = 0;
+
+    this.prefersReducedMotion = window.matchMedia(
+      "(prefers-reduced-motion: reduce)"
+    ).matches;
 
     this.handleResize = this.handleResize.bind(this);
+    this.handleKeyDown = this.handleKeyDown.bind(this);
+    this.handleKeyUp = this.handleKeyUp.bind(this);
     this.gameLoop = this.gameLoop.bind(this);
-    this.startPreGameSequence = this.startPreGameSequence.bind(this);
     this.checkPoseReadiness = this.checkPoseReadiness.bind(this);
-    this.startCountdown = this.startCountdown.bind(this);
+    this.startCameraMode = this.startCameraMode.bind(this);
+    this.startKeyboardMode = this.startKeyboardMode.bind(this);
     this.restart = this.restart.bind(this);
+    this.openModeSelector = this.openModeSelector.bind(this);
   }
 
   async initialize() {
-    // Initial resize to set canvas and component sizes
     this.handleResize();
     window.addEventListener("resize", this.handleResize);
+    window.addEventListener("keydown", this.handleKeyDown);
+    window.addEventListener("keyup", this.handleKeyUp);
 
-    // Show instructions first
+    // Draw inviting initial mountain scene behind the modal immediately
+    this.draw();
+    this.syncHUD();
+
     this.ui.showInstructions();
+    this.ui.setCameraButtonEnabled(false, "Loading Camera...");
+    this.ui.setCameraStatus("Initializing webcam & MoveNet pose tracking...");
 
-    // Add listener for instruction confirmation
-    this.confirmInstructionsButton.addEventListener(
-      "click",
-      this.startPreGameSequence,
-      { once: true } // Remove listener after first click
-    );
+    this.ui.setupButtons({
+      onStartCamera: this.startCameraMode,
+      onStartKeyboard: this.startKeyboardMode,
+      onRestart: this.restart,
+      onSwitchMode: this.openModeSelector,
+    });
 
-    // Add listener for restart button
-    this.ui.setupRestartButton(this.restart);
-
-    // Initialize Pose Controller (but don't start game loop yet)
-    const videoWidth = window.innerWidth / 5;
-    const videoHeight = window.innerHeight / 5;
+    // Initialize Pose Controller asynchronously so keyboard mode is immediately available too
+    const videoWidth = Math.max(180, Math.round(window.innerWidth / 5));
+    const videoHeight = Math.max(135, Math.round(window.innerHeight / 5));
     this.poseController = new PoseController(
       this.videoElementId,
       videoWidth,
       videoHeight
     );
+
     try {
       await this.poseController.initialize();
-      // Pose controller is ready, but wait for user interaction
-      console.log("Pose controller initialized.");
+      this.cameraReady = true;
+      this.ui.setCameraButtonEnabled(true, "Shred with Camera");
+      this.ui.setCameraStatus("Camera & pose tracker ready!");
     } catch (error) {
-      console.error("Failed to initialize pose controller:", error);
-      // Optionally display a more specific error message to the user via UI
-      this.ui.hideInstructions(); // Hide instructions if setup fails
-      // Display a general error message (consider adding a dedicated UI element)
-      alert(
-        "Failed to initialize camera or pose detection. Please check permissions and refresh."
+      console.warn("Camera/pose initialization unavailable:", error);
+      this.cameraReady = false;
+      this.ui.setCameraButtonEnabled(false, "Camera Unavailable");
+      this.ui.setCameraStatus(
+        "Webcam unavailable or blocked — you can still shred with Keyboard Mode!",
+        true
       );
+      this.ui.setCameraVisible(false);
+    }
+  }
+
+  handleResize() {
+    this.viewWidth = window.innerWidth;
+    this.viewHeight = window.innerHeight;
+    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+    this.canvas.width = Math.round(this.viewWidth * this.dpr);
+    this.canvas.height = Math.round(this.viewHeight * this.dpr);
+    this.canvas.style.width = `${this.viewWidth}px`;
+    this.canvas.style.height = `${this.viewHeight}px`;
+    this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+
+    if (!this.terrain) {
+      this.terrain = new Terrain(this.viewWidth, this.viewHeight);
+    } else {
+      this.terrain.handleResize(this.viewWidth, this.viewHeight);
+    }
+
+    if (!this.player) {
+      this.player = new Player(this.viewWidth, this.viewHeight);
+    } else {
+      this.player.handleResize(this.viewWidth, this.viewHeight);
+    }
+
+    if (!this.obstacleManager) {
+      this.obstacleManager = new ObstacleManager(this.viewWidth, this.viewHeight);
+    } else {
+      this.obstacleManager.handleResize(this.viewWidth, this.viewHeight);
+    }
+
+    this.draw();
+  }
+
+  handleKeyDown(e) {
+    if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A") this.keys.left = true;
+    if (e.key === "ArrowRight" || e.key === "d" || e.key === "D") this.keys.right = true;
+    if (e.key === "ArrowUp" || e.key === "w" || e.key === "W" || e.key === " ") this.keys.up = true;
+    if (e.key === "ArrowDown" || e.key === "s" || e.key === "S") this.keys.down = true;
+
+    if (this.gameOver && (e.key === "Enter" || e.key === "r" || e.key === "R")) {
+      this.restart();
+    }
+  }
+
+  handleKeyUp(e) {
+    if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A") this.keys.left = false;
+    if (e.key === "ArrowRight" || e.key === "d" || e.key === "D") this.keys.right = false;
+    if (e.key === "ArrowUp" || e.key === "w" || e.key === "W" || e.key === " ") this.keys.up = false;
+    if (e.key === "ArrowDown" || e.key === "s" || e.key === "S") this.keys.down = false;
+  }
+
+  startCameraMode() {
+    if (!this.cameraReady) return;
+    this.controlMode = "camera";
+    this.ui.setCameraVisible(true);
+    this.ui.hideInstructions();
+    this.startPreGameSequence();
+  }
+
+  startKeyboardMode() {
+    this.controlMode = "keyboard";
+    this.ui.setCameraVisible(false);
+    this.ui.hideInstructions();
+    this.startPreGameSequence();
+  }
+
+  openModeSelector() {
+    this.clearTimers();
+    this.stopLoop();
+    this.ui.hideGameOver();
+    this.ui.hideCountdown();
+    this.ui.showInstructions();
+  }
+
+  clearTimers() {
+    if (this.poseCheckInterval) {
+      clearInterval(this.poseCheckInterval);
+      this.poseCheckInterval = null;
+    }
+    if (this.countdownInterval) {
+      clearInterval(this.countdownInterval);
+      this.countdownInterval = null;
+    }
+    if (this.crashOverlayTimeout) {
+      clearTimeout(this.crashOverlayTimeout);
+      this.crashOverlayTimeout = null;
+    }
+  }
+
+  stopLoop() {
+    if (this.gameLoopId) {
+      cancelAnimationFrame(this.gameLoopId);
+      this.gameLoopId = null;
+    }
+    if (this.poseController) {
+      this.poseController.stopTracking();
     }
   }
 
   startPreGameSequence() {
-    this.ui.hideInstructions();
-    this.ui.showCountdown(); // Show the combined countdown/standby modal
-    this.ui.updateCountdown(3); // Set initial countdown number display
-    this.ui.showWaitingMessage(); // Show the waiting message
-    // Start checking for pose readiness
-    this.poseCheckInterval = setInterval(this.checkPoseReadiness, 500); // Check every 500ms
+    this.clearTimers();
+    this.resetWorldEntities();
+    this.draw();
+    this.syncHUD();
+
+    if (this.controlMode === "camera" && this.cameraReady) {
+      this.ui.showCountdown("Stand in view of the camera");
+      this.ui.updateCountdown(3);
+      this.ui.showWaitingMessage("Detecting upper body pose...");
+      this.poseCheckInterval = setInterval(this.checkPoseReadiness, 400);
+    } else {
+      this.ui.showCountdown("Get ready to drop in!");
+      this.ui.updateCountdown(3);
+      this.ui.hideWaitingMessage();
+      this.startCountdown();
+    }
   }
 
   async checkPoseReadiness() {
-    if (!this.poseController || !this.poseController.isReady()) {
-      console.log("Pose controller not ready yet...");
-      return; // Wait if controller isn't fully initialized
-    }
+    if (!this.poseController || !this.poseController.isReady()) return;
 
-    console.log("Checking pose readiness..."); // Add log: function called
     const poseData = await this.poseController.getCurrentPose();
+    if (!poseData || !poseData.keypoints) return;
 
-    if (poseData && poseData.keypoints) {
-      console.log("Pose data received:", poseData); // Add log: pose data details
-      const leftShoulder = poseData.keypoints.find(
-        (k) => k.name === "left_shoulder"
-      );
-      const rightShoulder = poseData.keypoints.find(
-        (k) => k.name === "right_shoulder"
-      );
-      const leftWrist = poseData.keypoints.find((k) => k.name === "left_wrist");
-      const rightWrist = poseData.keypoints.find(
-        (k) => k.name === "right_wrist"
-      );
-      const shoulderConfidenceThreshold = 0.05; // Keep shoulder threshold
-      const wristConfidenceThreshold = 0.01; // Lower wrist threshold further
+    const leftShoulder = poseData.keypoints.find((k) => k.name === "left_shoulder");
+    const rightShoulder = poseData.keypoints.find((k) => k.name === "right_shoulder");
+    const leftWrist = poseData.keypoints.find((k) => k.name === "left_wrist");
+    const rightWrist = poseData.keypoints.find((k) => k.name === "right_wrist");
 
-      // Log individual keypoint statuses
-      console.log(
-        `Left Shoulder: ${
-          leftShoulder ? `Score ${leftShoulder.score.toFixed(2)}` : "Not found"
-        } (Threshold: ${shoulderConfidenceThreshold})`
-      );
-      console.log(
-        `Right Shoulder: ${
-          rightShoulder
-            ? `Score ${rightShoulder.score.toFixed(2)}`
-            : "Not found"
-        } (Threshold: ${shoulderConfidenceThreshold})`
-      );
-      console.log(
-        `Left Wrist: ${
-          leftWrist ? `Score ${leftWrist.score.toFixed(2)}` : "Not found"
-        } (Threshold: ${wristConfidenceThreshold})`
-      );
-      console.log(
-        `Right Wrist: ${
-          rightWrist ? `Score ${rightWrist.score.toFixed(2)}` : "Not found"
-        } (Threshold: ${wristConfidenceThreshold})`
-      );
+    const lsReady = leftShoulder?.score > 0.08;
+    const rsReady = rightShoulder?.score > 0.08;
+    const lwReady = leftWrist?.score > 0.03;
+    const rwReady = rightWrist?.score > 0.03;
 
-      const lsReady = leftShoulder?.score > shoulderConfidenceThreshold;
-      const rsReady = rightShoulder?.score > shoulderConfidenceThreshold;
-      const lwReady = leftWrist?.score > wristConfidenceThreshold; // Use lower threshold
-      const rwReady = rightWrist?.score > wristConfidenceThreshold; // Use lower threshold
-
-      console.log(
-        `Readiness Check: LS=${lsReady}, RS=${rsReady}, LW=${lwReady}, RW=${rwReady}`
-      ); // Add log: individual checks
-
-      if (lsReady && rsReady && lwReady && rwReady) {
-        console.log("Pose detected! Starting countdown.");
-        clearInterval(this.poseCheckInterval); // Stop checking
-        this.poseCheckInterval = null;
-        this.ui.hideWaitingMessage(); // Hide the waiting message
-        this.startCountdown();
-      } else {
-        console.log(
-          "Waiting for clearer pose detection (threshold not met or keypoints missing)."
-        ); // Updated log message
-      }
-    } else {
-      console.log(
-        "No pose data available yet or poseData.keypoints is missing."
-      ); // Updated log message
+    if (lsReady && rsReady && lwReady && rwReady) {
+      clearInterval(this.poseCheckInterval);
+      this.poseCheckInterval = null;
+      this.ui.hideWaitingMessage();
+      this.startCountdown();
     }
   }
 
   startCountdown() {
     let count = 3;
-    this.ui.updateCountdown(count); // Ensure the timed sequence starts visually at 3
+    this.ui.updateCountdown(count);
 
-    const countdownInterval = setInterval(() => {
+    this.countdownInterval = setInterval(() => {
       count--;
       if (count > 0) {
         this.ui.updateCountdown(count);
       } else {
-        clearInterval(countdownInterval);
+        clearInterval(this.countdownInterval);
+        this.countdownInterval = null;
         this.ui.hideCountdown();
-        this.startGameLoop(); // Start the actual game
+        this.startGameLoop();
       }
-    }, 1000);
+    }, 800);
   }
 
-  handleResize() {
-    this.canvas.width = window.innerWidth;
-    this.canvas.height = window.innerHeight;
+  resetWorldEntities() {
+    this.score = 0;
+    this.bonusScore = 0;
+    this.distanceTraveled = 0;
+    this.topSpeedKmh = 0;
+    this.closeCalls = 0;
+    this.gameOver = false;
+    this.shakeTimer = 0;
+    this.shakeMagnitude = 0;
+    this.sprayAccum = 0;
 
-    // Initialize or update components that depend on canvas size
-    // Ensure player/obstacles are created *before* game loop starts
-    if (!this.player) {
-      this.player = new Player(this.canvas.width, 50);
-    }
-    if (!this.obstacleManager) {
-      this.obstacleManager = new ObstacleManager(
-        this.canvas.width,
-        this.canvas.height
-      );
-    }
-
-    // Notify components of resize
-    this.player.handleResize(this.canvas.width);
-    this.obstacleManager.handleResize(this.canvas.width, this.canvas.height);
-
-    // Redraw canvas immediately after resize only if game has actually started
-    if (this.gameStarted && !this.gameOver && this.gameLoopId) {
-      this.draw();
-    }
-  }
-
-  async gameLoop() {
-    if (this.gameOver || !this.gameStarted) return; // Don't run if game hasn't started or is over
-
-    // 1. Get Input
-    const turnDirection = await this.poseController.detectTurnDirection();
-
-    // 2. Update State
-    this.player.update(turnDirection);
-    const { moveX, moveY } = this.player.getMovement();
-    this.distanceTraveled += moveY;
-    this.obstacleManager.spawn(this.distanceTraveled);
-    this.obstacleManager.update(moveX, moveY);
-
-    // 3. Check Collisions
-    if (this.obstacleManager.checkCollisions(this.player)) {
-      this.endGame();
-      return; // Stop loop immediately on game over
-    }
-
-    // 4. Update Score
-    this.score = Math.floor(this.distanceTraveled / 10);
-    this.ui.updateScore(this.score);
-
-    // 5. Draw
-    this.draw();
-
-    // 6. Request Next Frame
-    this.gameLoopId = requestAnimationFrame(this.gameLoop);
-  }
-
-  draw() {
-    this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
-    this.player.draw(this.ctx);
-    this.obstacleManager.draw(this.ctx);
+    this.terrain = new Terrain(this.viewWidth, this.viewHeight);
+    this.player = new Player(this.viewWidth, this.viewHeight);
+    this.obstacleManager = new ObstacleManager(this.viewWidth, this.viewHeight);
+    this.particles.reset();
   }
 
   startGameLoop() {
-    if (!this.gameLoopId && !this.gameOver) {
-      console.log("Starting game loop...");
-      this.gameStarted = true; // Set the flag
-      this.gameOver = false;
-      this.ui.hideGameOver();
-      // Reset state if needed (ensure player/obstacles are ready)
-      this.score = 0;
-      this.distanceTraveled = 0;
-      // Re-initialize player and obstacles to ensure correct starting state
-      this.player = new Player(this.canvas.width, 50);
-      this.obstacleManager = new ObstacleManager(
-        this.canvas.width,
-        this.canvas.height
-      );
+    this.stopLoop();
+    this.resetWorldEntities();
+    this.gameStarted = true;
+    this.gameOver = false;
+    this.ui.hideGameOver();
 
-      this.gameLoopId = requestAnimationFrame(this.gameLoop);
+    if (this.controlMode === "camera" && this.cameraReady) {
+      this.poseController.startTracking();
     }
+
+    this.lastFrameTime = performance.now();
+    this.gameLoopId = requestAnimationFrame(this.gameLoop);
   }
 
-  endGame() {
-    console.log("Game Over!");
-    this.gameOver = true;
-    this.gameStarted = false; // Reset flag
-    this.ui.showGameOver();
-    if (this.gameLoopId) {
-      cancelAnimationFrame(this.gameLoopId);
+  getCombinedInput() {
+    const keySteer = (this.keys.right ? 1 : 0) - (this.keys.left ? 1 : 0);
+    const poseInput =
+      this.controlMode === "camera" && this.poseController
+        ? this.poseController.getLatestInput()
+        : { steer: 0, brake: false, direction: "none", leftActive: false, rightActive: false };
+
+    // Keyboard acts as instant override when pressed; otherwise pose steering takes full control
+    const steer = keySteer !== 0 ? keySteer : poseInput.steer;
+    const brake = this.keys.up || poseInput.brake;
+    const tuck = this.keys.down && !brake;
+
+    return { steer, brake, tuck, poseInput };
+  }
+
+  getControlLabel(input) {
+    if (input.brake) return "EDGE BRAKE";
+    if (input.tuck) return "SPEED TUCK";
+    if (input.steer < -0.15) return "◄ CARVE LEFT";
+    if (input.steer > 0.15) return "CARVE RIGHT ►";
+    return "FALL LINE";
+  }
+
+  gameLoop(timestamp) {
+    if (!this.gameStarted) return;
+
+    const dt = Math.min(0.05, Math.max(0.001, (timestamp - this.lastFrameTime) / 1000));
+    this.lastFrameTime = timestamp;
+
+    const input = this.getCombinedInput();
+
+    // 1. Update rider physics
+    this.player.update(input, dt, this.distanceTraveled);
+    const { moveX, moveY } = this.player.getMovement();
+
+    // 2. Update terrain, obstacles, and particles
+    this.terrain.update(moveX, moveY, this.player, dt);
+    this.obstacleManager.update(moveX, moveY);
+
+    if (!this.gameOver) {
+      this.distanceTraveled += moveY;
+      this.obstacleManager.spawn(this.distanceTraveled, moveX, moveY);
+
+      // Emit snow spray particles proportional to carving edge bite & speed
+      const sprayIntensity = this.player.carveIntensity;
+      if (sprayIntensity > 0.18 && this.player.speed > 90) {
+        this.sprayAccum += dt * (18 + sprayIntensity * 42);
+        while (this.sprayAccum >= 1) {
+          this.sprayAccum -= 1;
+          this.particles.emitCarveSpray(
+            this.player.x,
+            this.player.y + 4,
+            this.player.boardAngle,
+            this.player.lean,
+            this.player.speedRatio,
+            sprayIntensity
+          );
+        }
+      }
+
+      // 3. Check collisions & near-miss bonuses
+      const collisionResult = this.obstacleManager.checkCollisions(this.player);
+
+      if (collisionResult.nearMisses.length > 0) {
+        for (const obs of collisionResult.nearMisses) {
+          this.closeCalls += 1;
+          this.bonusScore += 25;
+          this.particles.addFloatingText(
+            this.player.x,
+            this.player.y - 26,
+            "CLOSE CALL! +25",
+            "#0284c7"
+          );
+        }
+      }
+
+      if (collisionResult.collided) {
+        this.handleCrash();
+      }
+
+      // 4. Update run metrics & HUD
+      const speedKmh = this.player.getSpeedKmh();
+      if (speedKmh > this.topSpeedKmh) this.topSpeedKmh = speedKmh;
+      this.score = Math.floor(this.distanceTraveled / 14) + this.bonusScore;
+      this.syncHUD(input);
+    }
+
+    this.particles.update(moveX, moveY, dt);
+
+    if (this.shakeTimer > 0) {
+      this.shakeTimer = Math.max(0, this.shakeTimer - dt);
+    }
+
+    // 5. Render full alpine frame
+    this.draw();
+
+    // Keep animating briefly during wipeout so crash explosion & tumble play smoothly
+    if (this.gameOver && this.player.crashTimer > 1.15) {
+      this.gameStarted = false;
       this.gameLoopId = null;
+      return;
     }
-    if (this.poseCheckInterval) {
-      // Clear pose check interval if game ends early
-      clearInterval(this.poseCheckInterval);
-      this.poseCheckInterval = null;
+
+    this.gameLoopId = requestAnimationFrame(this.gameLoop);
+  }
+
+  syncHUD(input = null) {
+    const activeInput = input || {
+      steer: 0,
+      brake: false,
+      tuck: false,
+      poseInput: null,
+    };
+    const distanceMeters = Math.floor(this.distanceTraveled / 18);
+    const liveBest = Math.max(this.bestScore, this.score);
+
+    this.ui.updateHUD({
+      score: this.score,
+      bestScore: liveBest,
+      distanceMeters,
+      speedKmh: this.player ? this.player.getSpeedKmh() : 0,
+      speedRatio: this.player ? this.player.speedRatio : 0,
+      stateLabel: this.getControlLabel(activeInput),
+      poseInput: activeInput.poseInput,
+    });
+  }
+
+  handleCrash() {
+    this.gameOver = true;
+    this.player.triggerCrash();
+    this.particles.emitCrashBurst(this.player.x, this.player.y);
+
+    if (!this.prefersReducedMotion) {
+      this.shakeTimer = 0.36;
+      this.shakeMagnitude = 11;
     }
-    // Dispose pose controller resources when game ends
+
     if (this.poseController) {
-      this.poseController.dispose();
+      this.poseController.stopTracking();
     }
+
+    const isNewBest = this.score > this.bestScore && this.score > 0;
+    if (isNewBest) {
+      this.bestScore = this.score;
+      localStorage.setItem(BEST_SCORE_KEY, String(this.bestScore));
+    }
+
+    const summary = {
+      score: this.score,
+      distanceMeters: Math.floor(this.distanceTraveled / 18),
+      topSpeedKmh: this.topSpeedKmh,
+      closeCalls: this.closeCalls,
+      isNewBest,
+    };
+
+    // Brief beat so the player sees the snow impact before the modal settles in
+    this.crashOverlayTimeout = setTimeout(() => {
+      this.ui.showGameOver(summary);
+    }, 450);
+  }
+
+  draw() {
+    const ctx = this.ctx;
+    ctx.save();
+
+    // Optional impact screen shake
+    if (this.shakeTimer > 0) {
+      const decay = this.shakeTimer / 0.36;
+      const sx = (Math.random() - 0.5) * 2 * this.shakeMagnitude * decay;
+      const sy = (Math.random() - 0.5) * 2 * this.shakeMagnitude * decay;
+      ctx.translate(sx, sy);
+    }
+
+    // 1. Snow terrain, elevation contours, moguls, piste markers, carved tracks
+    this.terrain.drawGround(ctx);
+
+    // 2. Ground shadows for all obstacles (drawn beneath entities & snow spray)
+    this.obstacleManager.drawShadows(ctx);
+
+    // 3. Snow powder spray & close-call popups behind/around board
+    this.particles.draw(ctx);
+
+    // 4. Depth-sorted trees, boulders, and snowboarder
+    this.obstacleManager.drawDepthSorted(ctx, this.player);
+
+    // 5. Atmospheric falling snow, high-speed wind streaks, alpine vignette
+    this.terrain.drawAtmosphere(ctx, this.player.speedRatio);
+
+    ctx.restore();
   }
 
   restart() {
-    console.log("Restarting game...");
-
-    // Reset game state
-    this.score = 0;
-    this.distanceTraveled = 0;
-    this.gameOver = false;
-    this.gameStarted = false;
-    this.ui.updateScore(0);
-
-    // Hide game over screen
+    this.clearTimers();
+    this.stopLoop();
     this.ui.hideGameOver();
-
-    // Re-initialize pose controller
-    const videoWidth = window.innerWidth / 5;
-    const videoHeight = window.innerHeight / 5;
-    this.poseController = new PoseController(
-      this.videoElementId,
-      videoWidth,
-      videoHeight
-    );
-
-    // Reinitialize the game
-    this.poseController
-      .initialize()
-      .then(() => {
-        console.log("Pose controller reinitialized");
-        this.startPreGameSequence();
-      })
-      .catch((error) => {
-        console.error("Failed to reinitialize pose controller:", error);
-        alert(
-          "Failed to reinitialize camera or pose detection. Please refresh the page."
-        );
-      });
+    this.startPreGameSequence();
   }
 }

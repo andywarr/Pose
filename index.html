@@ -10,34 +10,117 @@
   <body>
     <div id="app">
       <canvas id="gameCanvas"></canvas>
-      <div id="score">Score: 0</div>
-      <div id="gameOver" class="hidden">
-        Game Over!
-        <br />
-        <button id="restartButton">Play Again</button>
+
+      <!-- Top-Left Speedometer & Carve HUD -->
+      <div class="hud-panel hud-left" aria-live="off">
+        <div class="speed-header">
+          <span id="speedValue" class="speed-number">0</span>
+          <span class="speed-unit">km/h</span>
+        </div>
+        <div class="speed-bar-track">
+          <div id="speedBarFill" class="speed-bar-fill" data-tier="cruise"></div>
+        </div>
+        <div id="steerIndicator" class="steer-indicator">FALL LINE</div>
       </div>
+
+      <!-- Top-Right Score & Distance HUD -->
+      <div class="hud-panel hud-right" aria-live="off">
+        <div class="stat-group">
+          <span class="stat-label">SCORE</span>
+          <span id="scoreValue" class="stat-value">0</span>
+        </div>
+        <div class="stat-divider"></div>
+        <div class="stat-group">
+          <span class="stat-label">DIST</span>
+          <span id="distanceValue" class="stat-value stat-sub">0 m</span>
+        </div>
+        <div class="stat-divider"></div>
+        <div class="stat-group">
+          <span class="stat-label">BEST</span>
+          <span id="bestScoreValue" class="stat-value stat-sub">0</span>
+        </div>
+      </div>
+
+      <!-- Styled Webcam Preview Feed -->
+      <div id="videoContainer" class="video-container">
+        <video id="video" playsinline muted></video>
+        <div class="video-badge">POSE CAM</div>
+      </div>
+
+      <!-- Game Over Modal -->
+      <div id="gameOver" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="gameOverTitle">
+        <div class="modal-card gameover-card">
+          <div id="newBestBadge" class="best-badge hidden">NEW PERSONAL BEST</div>
+          <h2 id="gameOverTitle" class="gameover-title">Wipeout!</h2>
+          <div class="summary-grid">
+            <div class="summary-item">
+              <span class="summary-label">Score</span>
+              <span id="finalScore" class="summary-value">0</span>
+            </div>
+            <div class="summary-item">
+              <span class="summary-label">Distance</span>
+              <span id="finalDistance" class="summary-value">0 m</span>
+            </div>
+            <div class="summary-item">
+              <span class="summary-label">Top Speed</span>
+              <span id="finalTopSpeed" class="summary-value">0 km/h</span>
+            </div>
+            <div class="summary-item">
+              <span class="summary-label">Close Calls</span>
+              <span id="finalCloseCalls" class="summary-value">0</span>
+            </div>
+          </div>
+          <div class="modal-actions">
+            <button id="restartButton" class="btn-primary">Drop In Again</button>
+            <button id="switchModeButton" class="btn-secondary">Controls / Mode</button>
+          </div>
+          <p class="hint-text">Press Enter or R to restart instantly</p>
+        </div>
+      </div>
+
       <!-- Instruction Modal -->
-      <div id="instructionModal" class="modal hidden">
-        <div class="modal-content">
-          <h2>How to Play</h2>
-          <p>Lift your LEFT hand to carve LEFT!</p>
-          <p>Lift your RIGHT hand to carve RIGHT!</p>
-          <p>Dodge the obstacles like a pro!</p>
-          <button id="confirmInstructions">Let's shred!</button>
+      <div id="instructionModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="howToPlayTitle">
+        <div class="modal-card intro-card">
+          <div class="eyebrow">ALPINE FREERIDE</div>
+          <h2 id="howToPlayTitle">Snowboard Pose</h2>
+          <p class="subtitle">Carve down the mountain, build speed on the fall line, and thread tight lines for close-call bonuses.</p>
+
+          <div class="controls-grid">
+            <div class="control-box">
+              <h3>Camera Pose</h3>
+              <ul>
+                <li><strong>Left Hand Up</strong> — Carve Left</li>
+                <li><strong>Right Hand Up</strong> — Carve Right</li>
+                <li><strong>Both Hands Up</strong> — Edge Brake</li>
+              </ul>
+            </div>
+            <div class="control-box">
+              <h3>Keyboard</h3>
+              <ul>
+                <li><strong>← / →</strong> or <strong>A / D</strong> — Carve</li>
+                <li><strong>↓ / S</strong> — Speed Tuck</li>
+                <li><strong>↑ / W / Space</strong> — Edge Brake</li>
+              </ul>
+            </div>
+          </div>
+
+          <p id="cameraStatus" class="camera-status">Checking webcam...</p>
+
+          <div class="modal-actions">
+            <button id="confirmInstructions" class="btn-primary" disabled>Loading Camera...</button>
+            <button id="keyboardModeButton" class="btn-secondary">Play with Keyboard</button>
+          </div>
         </div>
       </div>
-      <!-- Countdown Timer -->
-      <div id="countdown" class="modal hidden">
-        <div class="modal-content">
-          <p>Please stand in front of the camera.</p>
-          <p id="countdownText">3</p>
-          <p id="waitingMessage">Waiting for player...</p>
+
+      <!-- Countdown Modal -->
+      <div id="countdown" class="modal hidden" role="dialog" aria-modal="true" aria-live="polite">
+        <div class="modal-card countdown-card">
+          <p id="countdownPrompt" class="countdown-prompt">Stand in view of the camera</p>
+          <p id="countdownText" class="countdown-number">3</p>
+          <p id="waitingMessage" class="waiting-message">Detecting upper body pose...</p>
         </div>
       </div>
-      <video
-        id="video"
-        style="-webkit-transform: scaleX(-1); transform: scaleX(-1)"
-      ></video>
     </div>
     <script type="module" src="/src/main.js"></script>
   </body>

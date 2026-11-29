@@ -7,10 +7,21 @@ export class PoseController {
     this.videoHeight = videoHeight;
     this.detector = null;
     this.isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-    this.shoulderThreshold = 0.3;
-    this.wristThreshold = 0.2;
-    this.turnThresholdYOffset = 10; // Pixels (wrist Y < shoulder Y + offset)
-    this.lastPose = null; // Store the last detected pose
+    this.shoulderThreshold = 0.28;
+    this.wristThreshold = 0.18;
+    this.turnThresholdYOffset = 14; // Pixels (wrist Y < shoulder Y + offset)
+    this.lastPose = null;
+
+    // Continuous background pose tracking state (decoupled from render FPS)
+    this.isTracking = false;
+    this.smoothedSteer = 0;
+    this.latestInput = {
+      steer: 0,
+      brake: false,
+      direction: "none",
+      leftActive: false,
+      rightActive: false,
+    };
   }
 
   async setupCamera() {
@@ -38,27 +49,23 @@ export class PoseController {
   }
 
   async initialize() {
-    try {
-      await this.setupCamera();
-      this.video.play();
-      this.detector = await poseDetection.createDetector(
-        poseDetection.SupportedModels.MoveNet,
-        { modelType: poseDetection.movenet.modelType.SINGLEPOSE_LIGHTNING }
-      );
-      console.log("Pose detector initialized.");
-    } catch (e) {
-      console.error("Error initializing pose detection:", e);
-      alert("Could not initialize camera or pose detection.");
-      throw e; // Re-throw error to prevent game start
+    if (this.detector && this.video?.srcObject) {
+      return; // Already initialized
     }
+    await this.setupCamera();
+    await this.video.play();
+    this.detector = await poseDetection.createDetector(
+      poseDetection.SupportedModels.MoveNet,
+      { modelType: poseDetection.movenet.modelType.SINGLEPOSE_LIGHTNING }
+    );
   }
 
   isReady() {
-    return !!this.detector;
+    return Boolean(this.detector && this.video && !this.video.paused);
   }
 
   async estimateCurrentPose() {
-    if (!this.detector || this.video.paused || this.video.ended) {
+    if (!this.detector || !this.video || this.video.paused || this.video.ended) {
       this.lastPose = null;
       return null;
     }
@@ -66,8 +73,6 @@ export class PoseController {
       const poses = await this.detector.estimatePoses(this.video, {
         flipHorizontal: false,
       });
-      // Add log to see if any poses are detected at all
-      console.log("Pose estimation result:", poses);
       this.lastPose = poses && poses.length > 0 ? poses[0] : null;
       return this.lastPose;
     } catch (error) {
@@ -78,56 +83,119 @@ export class PoseController {
   }
 
   async getCurrentPose() {
-    // Use the last estimated pose if available, otherwise estimate again
-    return this.lastPose || (await this.estimateCurrentPose());
+    return await this.estimateCurrentPose();
   }
 
-  async detectTurnDirection() {
-    // Estimate pose before detecting turn direction
-    const currentPose = await this.estimateCurrentPose();
-    let turnDirection = "none";
+  computeInputFromPose(pose) {
+    let rawSteer = 0;
+    let leftActive = false;
+    let rightActive = false;
+    let brake = false;
 
-    if (currentPose) {
-      const keypoints = currentPose.keypoints;
+    if (pose && pose.keypoints) {
+      const keypoints = pose.keypoints;
       const leftShoulder = keypoints.find((k) => k.name === "left_shoulder");
       const rightShoulder = keypoints.find((k) => k.name === "right_shoulder");
       const leftWrist = keypoints.find((k) => k.name === "left_wrist");
       const rightWrist = keypoints.find((k) => k.name === "right_wrist");
 
-      // Check Left Arm
+      let leftStrength = 0;
+      let rightStrength = 0;
+
       if (
         leftShoulder &&
         leftShoulder.score > this.shoulderThreshold &&
         leftWrist &&
         leftWrist.score > this.wristThreshold
       ) {
-        if (leftWrist.y < leftShoulder.y + this.turnThresholdYOffset) {
-          turnDirection = "left";
+        const lift = leftShoulder.y + this.turnThresholdYOffset - leftWrist.y;
+        if (lift > 0) {
+          leftActive = true;
+          // Smoothly ramps from gentle carve (0.55) to full hard carve (1.0) based on hand height
+          leftStrength = Math.min(1, 0.55 + (lift / 55) * 0.45);
         }
       }
 
-      // Check Right Arm (only if left wasn't triggered)
       if (
-        turnDirection === "none" &&
         rightShoulder &&
         rightShoulder.score > this.shoulderThreshold &&
         rightWrist &&
         rightWrist.score > this.wristThreshold
       ) {
-        if (rightWrist.y < rightShoulder.y + this.turnThresholdYOffset) {
-          turnDirection = "right";
+        const lift = rightShoulder.y + this.turnThresholdYOffset - rightWrist.y;
+        if (lift > 0) {
+          rightActive = true;
+          rightStrength = Math.min(1, 0.55 + (lift / 55) * 0.45);
         }
       }
+
+      if (leftActive && rightActive) {
+        // Raising both hands checks speed / brakes
+        brake = true;
+        rawSteer = (rightStrength - leftStrength) * 0.4;
+      } else if (leftActive) {
+        rawSteer = -leftStrength;
+      } else if (rightActive) {
+        rawSteer = rightStrength;
+      }
     }
-    // console.log("Detected Turn:", turnDirection); // Optional debug log
-    return turnDirection;
+
+    // Light temporal smoothing so MoveNet jitter never causes jerky board wobble
+    this.smoothedSteer = this.smoothedSteer * 0.32 + rawSteer * 0.68;
+    if (Math.abs(this.smoothedSteer) < 0.05) this.smoothedSteer = 0;
+
+    let direction = "none";
+    if (brake) direction = "brake";
+    else if (this.smoothedSteer < -0.15) direction = "left";
+    else if (this.smoothedSteer > 0.15) direction = "right";
+
+    return {
+      steer: this.smoothedSteer,
+      brake,
+      direction,
+      leftActive,
+      rightActive,
+    };
+  }
+
+  startTracking() {
+    if (this.isTracking || !this.isReady()) return;
+    this.isTracking = true;
+
+    const tick = async () => {
+      if (!this.isTracking) return;
+      const pose = await this.estimateCurrentPose();
+      this.latestInput = this.computeInputFromPose(pose);
+      if (this.isTracking) {
+        // Yield briefly to keep main thread & canvas rendering silky smooth
+        setTimeout(tick, 16);
+      }
+    };
+
+    tick();
+  }
+
+  stopTracking() {
+    this.isTracking = false;
+    this.smoothedSteer = 0;
+    this.latestInput = {
+      steer: 0,
+      brake: false,
+      direction: "none",
+      leftActive: false,
+      rightActive: false,
+    };
+  }
+
+  getLatestInput() {
+    return this.latestInput;
   }
 
   dispose() {
+    this.stopTracking();
     if (this.detector) {
       this.detector.dispose();
       this.detector = null;
-      console.log("Pose detector disposed.");
     }
     if (this.video && this.video.srcObject) {
       this.video.srcObject.getTracks().forEach((track) => track.stop());
