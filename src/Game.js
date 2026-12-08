@@ -4,6 +4,8 @@ import { Terrain } from "./Terrain.js";
 import { ParticleSystem } from "./Particles.js";
 import { UI } from "./UI.js";
 import { PoseController } from "./PoseController.js";
+import { TiltController } from "./TiltController.js";
+import { isMobile } from "./device.js";
 
 const BEST_SCORE_KEY = "snowboard_pose_best_score_v2";
 
@@ -26,9 +28,11 @@ export class Game {
     this.obstacleManager = null;
     this.particles = new ParticleSystem();
     this.poseController = null;
+    this.tiltController = new TiltController();
+    this.isMobile = isMobile();
 
-    // Control mode: "camera" or "keyboard"
-    this.controlMode = "camera";
+    // Control mode: "camera", "tilt" (mobile only), or "keyboard" (desktop only)
+    this.controlMode = this.isMobile ? "tilt" : "camera";
     this.cameraReady = false;
     this.keys = {
       left: false,
@@ -67,6 +71,7 @@ export class Game {
     this.handleKeyUp = this.handleKeyUp.bind(this);
     this.gameLoop = this.gameLoop.bind(this);
     this.checkPoseReadiness = this.checkPoseReadiness.bind(this);
+    this.startTiltMode = this.startTiltMode.bind(this);
     this.startCameraMode = this.startCameraMode.bind(this);
     this.startKeyboardMode = this.startKeyboardMode.bind(this);
     this.restart = this.restart.bind(this);
@@ -83,15 +88,28 @@ export class Game {
     this.draw();
     this.syncHUD();
 
+    this.ui.applyDeviceMode(this.isMobile);
     this.ui.showInstructions();
+    this.ui.setTiltControlsVisible(false);
+    if (this.isMobile && !TiltController.isSupported()) {
+      this.ui.setTiltButtonEnabled(false, "Tilt Unavailable");
+    }
     this.ui.setCameraButtonEnabled(false, "Loading Camera...");
-    this.ui.setCameraStatus("Initializing webcam & MoveNet pose tracking...");
+    this.ui.setCameraStatus(
+      this.isMobile
+        ? "Tilt mode ready — tap Shred with Tilt, or wait for Pose Cam..."
+        : "Initializing webcam & MoveNet pose tracking..."
+    );
 
     this.ui.setupButtons({
+      onStartTilt: this.startTiltMode,
       onStartCamera: this.startCameraMode,
       onStartKeyboard: this.startKeyboardMode,
       onRestart: this.restart,
       onSwitchMode: this.openModeSelector,
+      onTouchBrakeChange: (active) => this.tiltController.setTouchBrake(active),
+      onTouchTuckChange: (active) => this.tiltController.setTouchTuck(active),
+      onRecenterTilt: () => this.tiltController.recenter(),
     });
 
     // Initialize Pose Controller asynchronously so keyboard mode is immediately available too
@@ -113,7 +131,9 @@ export class Game {
       this.cameraReady = false;
       this.ui.setCameraButtonEnabled(false, "Camera Unavailable");
       this.ui.setCameraStatus(
-        "Webcam unavailable or blocked — you can still shred with Keyboard Mode!",
+        this.isMobile
+          ? "Webcam unavailable or blocked — shred with Phone Tilt!"
+          : "Webcam unavailable or blocked — you can still shred with Keyboard Mode!",
         true
       );
       this.ui.setCameraVisible(false);
@@ -170,10 +190,29 @@ export class Game {
     if (e.key === "ArrowDown" || e.key === "s" || e.key === "S") this.keys.down = false;
   }
 
+  async startTiltMode() {
+    if (!this.isMobile) return;
+    const result = await this.tiltController.requestPermission();
+    if (!result.granted) {
+      this.ui.setCameraStatus(
+        result.reason || "Unable to access phone motion sensors.",
+        true
+      );
+      return;
+    }
+
+    this.controlMode = "tilt";
+    this.ui.setCameraVisible(false);
+    this.ui.setTiltControlsVisible(false);
+    this.ui.hideInstructions();
+    this.startPreGameSequence();
+  }
+
   startCameraMode() {
     if (!this.cameraReady) return;
     this.controlMode = "camera";
     this.ui.setCameraVisible(true);
+    this.ui.setTiltControlsVisible(false);
     this.ui.hideInstructions();
     this.startPreGameSequence();
   }
@@ -181,6 +220,7 @@ export class Game {
   startKeyboardMode() {
     this.controlMode = "keyboard";
     this.ui.setCameraVisible(false);
+    this.ui.setTiltControlsVisible(false);
     this.ui.hideInstructions();
     this.startPreGameSequence();
   }
@@ -188,6 +228,7 @@ export class Game {
   openModeSelector() {
     this.clearTimers();
     this.stopLoop();
+    this.ui.setTiltControlsVisible(false);
     this.ui.hideGameOver();
     this.ui.hideCountdown();
     this.ui.showInstructions();
@@ -208,13 +249,16 @@ export class Game {
     }
   }
 
-  stopLoop() {
+  stopLoop(keepTiltSensor = false) {
     if (this.gameLoopId) {
       cancelAnimationFrame(this.gameLoopId);
       this.gameLoopId = null;
     }
     if (this.poseController) {
       this.poseController.stopTracking();
+    }
+    if (!keepTiltSensor && this.tiltController) {
+      this.tiltController.stopTracking();
     }
   }
 
@@ -229,6 +273,13 @@ export class Game {
       this.ui.updateCountdown(3);
       this.ui.showWaitingMessage("Detecting upper body pose...");
       this.poseCheckInterval = setInterval(this.checkPoseReadiness, 400);
+    } else if (this.controlMode === "tilt") {
+      this.tiltController.startTracking();
+      this.tiltController.beginCalibration();
+      this.ui.showCountdown("Hold phone steady to calibrate");
+      this.ui.updateCountdown(3);
+      this.ui.showWaitingMessage("Tilt left / right to carve • tap Re-center anytime");
+      this.startCountdown();
     } else {
       this.ui.showCountdown("Get ready to drop in!");
       this.ui.updateCountdown(3);
@@ -296,7 +347,8 @@ export class Game {
   }
 
   startGameLoop() {
-    this.stopLoop();
+    const isTiltMode = this.controlMode === "tilt";
+    this.stopLoop(isTiltMode);
     this.resetWorldEntities();
     this.gameStarted = true;
     this.gameOver = false;
@@ -304,6 +356,13 @@ export class Game {
 
     if (this.controlMode === "camera" && this.cameraReady) {
       this.poseController.startTracking();
+      this.ui.setTiltControlsVisible(false);
+    } else if (isTiltMode) {
+      this.tiltController.startTracking();
+      this.tiltController.finishCalibration();
+      this.ui.setTiltControlsVisible(true);
+    } else {
+      this.ui.setTiltControlsVisible(false);
     }
 
     this.lastFrameTime = performance.now();
@@ -316,13 +375,21 @@ export class Game {
       this.controlMode === "camera" && this.poseController
         ? this.poseController.getLatestInput()
         : { steer: 0, brake: false, direction: "none", leftActive: false, rightActive: false };
+    const tiltInput =
+      this.controlMode === "tilt" && this.tiltController
+        ? this.tiltController.getLatestInput()
+        : null;
 
-    // Keyboard acts as instant override when pressed; otherwise pose steering takes full control
-    const steer = keySteer !== 0 ? keySteer : poseInput.steer;
-    const brake = this.keys.up || poseInput.brake;
-    const tuck = this.keys.down && !brake;
+    // Keyboard acts as instant override when pressed; otherwise active sensor mode takes control
+    const sensorSteer = tiltInput ? tiltInput.steer : poseInput.steer;
+    const sensorBrake = tiltInput ? tiltInput.brake : poseInput.brake;
+    const sensorTuck = tiltInput ? tiltInput.tuck : false;
 
-    return { steer, brake, tuck, poseInput };
+    const steer = keySteer !== 0 ? keySteer : sensorSteer;
+    const brake = this.keys.up || sensorBrake;
+    const tuck = (this.keys.down || sensorTuck) && !brake;
+
+    return { steer, brake, tuck, poseInput, tiltInput };
   }
 
   getControlLabel(input) {
@@ -422,6 +489,7 @@ export class Game {
       brake: false,
       tuck: false,
       poseInput: null,
+      tiltInput: null,
     };
     const distanceMeters = Math.floor(this.distanceTraveled / 18);
     const liveBest = Math.max(this.bestScore, this.score);
@@ -434,6 +502,7 @@ export class Game {
       speedRatio: this.player ? this.player.speedRatio : 0,
       stateLabel: this.getControlLabel(activeInput),
       poseInput: activeInput.poseInput,
+      tiltInput: activeInput.tiltInput,
     });
   }
 
@@ -450,6 +519,10 @@ export class Game {
     if (this.poseController) {
       this.poseController.stopTracking();
     }
+    if (this.tiltController) {
+      this.tiltController.stopTracking();
+    }
+    this.ui.setTiltControlsVisible(false);
 
     const isNewBest = this.score > this.bestScore && this.score > 0;
     if (isNewBest) {

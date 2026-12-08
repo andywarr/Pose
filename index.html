@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="favicon.svg" />
     <link rel="stylesheet" href="./style.css" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Snowboard Pose Game</title>
   </head>
   <body>
@@ -47,6 +47,27 @@
         <div class="video-badge">POSE CAM</div>
       </div>
 
+      <!-- Mobile Tilt HUD & Touch Assist Controls (shown in Tilt Mode) -->
+      <div id="tiltControls" class="tilt-controls hidden" aria-label="Phone tilt controls">
+        <button id="touchBrakeButton" type="button" class="touch-pill touch-brake">
+          BRAKE
+        </button>
+
+        <div class="tilt-center-group">
+          <div class="tilt-gauge" aria-hidden="true">
+            <div class="tilt-gauge-center"></div>
+            <div id="tiltGaugeThumb" class="tilt-gauge-thumb"></div>
+          </div>
+          <button id="recenterTiltButton" type="button" class="recenter-btn">
+            Re-center Tilt
+          </button>
+        </div>
+
+        <button id="touchTuckButton" type="button" class="touch-pill touch-tuck">
+          TUCK
+        </button>
+      </div>
+
       <!-- Game Over Modal -->
       <div id="gameOver" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="gameOverTitle">
         <div class="modal-card gameover-card">
@@ -74,7 +95,7 @@
             <button id="restartButton" class="btn-primary">Drop In Again</button>
             <button id="switchModeButton" class="btn-secondary">Controls / Mode</button>
           </div>
-          <p class="hint-text">Press Enter or R to restart instantly</p>
+          <p id="restartHint" class="hint-text">Press Enter or R to restart instantly</p>
         </div>
       </div>
 
@@ -86,6 +107,14 @@
           <p class="subtitle">Carve down the mountain, build speed on the fall line, and thread tight lines for close-call bonuses.</p>
 
           <div class="controls-grid">
+            <div id="tiltControlBox" class="control-box hidden">
+              <h3>Phone Tilt</h3>
+              <ul>
+                <li><strong>Tilt Left / Right</strong> — Carve</li>
+                <li><strong>Tilt Forward / Hold Tuck</strong> — Speed Tuck</li>
+                <li><strong>Tilt Back / Hold Brake</strong> — Edge Brake</li>
+              </ul>
+            </div>
             <div class="control-box">
               <h3>Camera Pose</h3>
               <ul>
@@ -94,7 +123,7 @@
                 <li><strong>Both Hands Up</strong> — Edge Brake</li>
               </ul>
             </div>
-            <div class="control-box">
+            <div id="keyboardControlBox" class="control-box">
               <h3>Keyboard</h3>
               <ul>
                 <li><strong>← / →</strong> or <strong>A / D</strong> — Carve</li>
@@ -107,6 +136,7 @@
           <p id="cameraStatus" class="camera-status">Checking webcam...</p>
 
           <div class="modal-actions">
+            <button id="tiltModeButton" class="btn-primary hidden">Shred with Tilt</button>
             <button id="confirmInstructions" class="btn-primary" disabled>Loading Camera...</button>
             <button id="keyboardModeButton" class="btn-secondary">Play with Keyboard</button>
           </div>

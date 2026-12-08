@@ -9,17 +9,21 @@
 body {
   margin: 0;
   overflow: hidden;
+  overscroll-behavior: none;
   background-color: #eaf4fc;
   color: #0f172a;
   font-family: "Rubik", system-ui, -apple-system, sans-serif;
   -webkit-font-smoothing: antialiased;
+  -webkit-touch-callout: none;
 }
 
 #app {
   height: 100vh;
+  height: 100dvh;
   width: 100vw;
   position: relative;
   overflow: hidden;
+  touch-action: none;
 }
 
 #gameCanvas {
@@ -196,6 +200,134 @@ body {
   line-height: 1;
 }
 
+/* --- Phone Tilt Controls & Balance Gauge --- */
+.tilt-controls {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  z-index: 30;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.touch-pill {
+  pointer-events: auto;
+  touch-action: none;
+  min-width: 84px;
+  min-height: 52px;
+  padding: 12px 16px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.8);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1.5px solid rgba(255, 255, 255, 0.94);
+  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.12);
+  color: #0f172a;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  transition: transform 0.1s ease, background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.touch-pill.active,
+.touch-pill:active {
+  transform: scale(0.95);
+}
+
+.touch-brake.active {
+  background: rgba(239, 68, 68, 0.9);
+  border-color: #ef4444;
+  color: #ffffff;
+}
+
+.touch-tuck.active {
+  background: rgba(2, 132, 199, 0.92);
+  border-color: #0284c7;
+  color: #ffffff;
+}
+
+.tilt-center-group {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.tilt-gauge {
+  position: relative;
+  width: 144px;
+  height: 16px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.8);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.95);
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.1);
+}
+
+.tilt-gauge-center {
+  position: absolute;
+  left: 50%;
+  top: 3px;
+  bottom: 3px;
+  width: 2px;
+  transform: translateX(-50%);
+  background: rgba(100, 116, 139, 0.55);
+  border-radius: 999px;
+}
+
+.tilt-gauge-thumb {
+  position: absolute;
+  top: 2px;
+  left: 50%;
+  width: 22px;
+  height: 10px;
+  margin-left: -11px;
+  border-radius: 999px;
+  background: #0284c7;
+  box-shadow: 0 2px 6px rgba(2, 132, 199, 0.45);
+  transform: translateX(0px);
+  transition: background-color 0.12s ease;
+}
+
+.tilt-gauge-thumb[data-state="left"] {
+  background: #0ea5e9;
+}
+
+.tilt-gauge-thumb[data-state="right"] {
+  background: #f97316;
+}
+
+.tilt-gauge-thumb[data-state="brake"] {
+  background: #ef4444;
+}
+
+.tilt-gauge-thumb[data-state="tuck"] {
+  background: #10b981;
+}
+
+.recenter-btn {
+  touch-action: manipulation;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.65);
+  color: #f8fafc;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.recenter-btn:hover:not(:disabled) {
+  background: rgba(15, 23, 42, 0.82);
+}
+
 /* --- Modals & Overlays --- */
 .hidden {
   display: none !important;
@@ -215,6 +347,7 @@ body {
   justify-content: center;
   align-items: center;
   padding: 20px;
+  overflow-y: auto;
   z-index: 100;
 }
 
@@ -223,9 +356,10 @@ body {
   border: 1px solid rgba(255, 255, 255, 0.96);
   border-radius: 24px;
   padding: 32px 34px;
+  margin: auto;
   text-align: center;
   box-shadow: 0 24px 60px rgba(15, 23, 42, 0.24);
-  max-width: 520px;
+  max-width: 540px;
   width: 100%;
   @media (prefers-reduced-motion: no-preference) {
     animation: modalPop 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
@@ -447,17 +581,38 @@ button:disabled {
   color: #64748b;
 }
 
-@media (max-width: 600px) {
+@media (max-width: 680px) {
+  .modal-card {
+    padding: 22px 20px;
+  }
+
   .controls-grid {
     grid-template-columns: 1fr;
   }
 
+  .hud-left {
+    left: 12px;
+    top: calc(12px + env(safe-area-inset-top, 0px));
+    min-width: 136px;
+    padding: 10px 14px;
+  }
+
   .hud-right {
+    right: 12px;
+    top: calc(12px + env(safe-area-inset-top, 0px));
     gap: 10px;
     padding: 10px 14px;
   }
 
+  .speed-number {
+    font-size: 24px;
+  }
+
   .stat-value {
     font-size: 18px;
+  }
+
+  .stat-sub {
+    font-size: 15px;
   }
 }

@@ -1,4 +1,5 @@
 import * as poseDetection from "@tensorflow-models/pose-detection";
+import { isMobile } from "./device.js";
 
 export class PoseController {
   constructor(videoElementId, videoWidth, videoHeight) {
@@ -6,7 +7,7 @@ export class PoseController {
     this.videoWidth = videoWidth;
     this.videoHeight = videoHeight;
     this.detector = null;
-    this.isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+    this.isMobile = isMobile();
     this.shoulderThreshold = 0.28;
     this.wristThreshold = 0.18;
     this.turnThresholdYOffset = 14; // Pixels (wrist Y < shoulder Y + offset)

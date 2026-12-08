@@ -17,8 +17,19 @@ export class UI {
 
     this.instructionModal = document.getElementById("instructionModal");
     this.cameraStatusElement = document.getElementById("cameraStatus");
+    this.tiltControlBox = document.getElementById("tiltControlBox");
+    this.keyboardControlBox = document.getElementById("keyboardControlBox");
+    this.tiltModeButton = document.getElementById("tiltModeButton");
     this.confirmCameraButton = document.getElementById("confirmInstructions");
     this.keyboardModeButton = document.getElementById("keyboardModeButton");
+    this.restartHintElement = document.getElementById("restartHint");
+
+    this.tiltControlsElement = document.getElementById("tiltControls");
+    this.tiltGaugeThumb = document.getElementById("tiltGaugeThumb");
+    this.touchBrakeButton = document.getElementById("touchBrakeButton");
+    this.touchTuckButton = document.getElementById("touchTuckButton");
+    this.recenterTiltButton = document.getElementById("recenterTiltButton");
+    this.recenterFeedbackTimer = null;
 
     this.countdownElement = document.getElementById("countdown");
     this.countdownPrompt = document.getElementById("countdownPrompt");
@@ -28,7 +39,7 @@ export class UI {
     this.switchModeButton = document.getElementById("switchModeButton");
   }
 
-  updateHUD({ score, bestScore, distanceMeters, speedKmh, speedRatio, stateLabel, poseInput }) {
+  updateHUD({ score, bestScore, distanceMeters, speedKmh, speedRatio, stateLabel, poseInput, tiltInput }) {
     if (this.scoreElement) {
       this.scoreElement.textContent = score.toLocaleString();
     }
@@ -55,12 +66,80 @@ export class UI {
       this.videoContainer.classList.toggle("carve-right", Boolean(poseInput.rightActive && !poseInput.brake));
       this.videoContainer.classList.toggle("carve-brake", Boolean(poseInput.brake));
     }
+    if (this.tiltGaugeThumb && tiltInput) {
+      const clampedSteer = Math.max(-1, Math.min(1, tiltInput.steer || 0));
+      const offsetPx = clampedSteer * 56;
+      this.tiltGaugeThumb.style.transform = `translateX(${offsetPx.toFixed(1)}px)`;
+      this.tiltGaugeThumb.dataset.state = tiltInput.direction || "none";
+    }
+    if (this.touchBrakeButton && tiltInput) {
+      this.touchBrakeButton.classList.toggle("active", Boolean(tiltInput.brake));
+    }
+    if (this.touchTuckButton && tiltInput) {
+      this.touchTuckButton.classList.toggle("active", Boolean(tiltInput.tuck));
+    }
   }
 
   setCameraVisible(visible) {
     if (this.videoContainer) {
       this.videoContainer.classList.toggle("hidden", !visible);
     }
+  }
+
+  setTiltControlsVisible(visible) {
+    if (this.tiltControlsElement) {
+      this.tiltControlsElement.classList.toggle("hidden", !visible);
+    }
+  }
+
+  applyDeviceMode(mobile) {
+    if (this.tiltControlBox) {
+      this.tiltControlBox.classList.toggle("hidden", !mobile);
+    }
+    if (this.tiltModeButton) {
+      this.tiltModeButton.classList.toggle("hidden", !mobile);
+    }
+    if (this.keyboardControlBox) {
+      this.keyboardControlBox.classList.toggle("hidden", mobile);
+    }
+    if (this.keyboardModeButton) {
+      this.keyboardModeButton.classList.toggle("hidden", mobile);
+    }
+    if (this.restartHintElement) {
+      this.restartHintElement.classList.toggle("hidden", mobile);
+    }
+    this.setPrimaryMode(mobile ? "tilt" : "camera");
+  }
+
+  setPrimaryMode(mode) {
+    if (!this.tiltModeButton || !this.confirmCameraButton) return;
+    const tiltPrimary = mode === "tilt";
+    this.tiltModeButton.classList.toggle("btn-primary", tiltPrimary);
+    this.tiltModeButton.classList.toggle("btn-secondary", !tiltPrimary);
+    this.confirmCameraButton.classList.toggle("btn-primary", !tiltPrimary);
+    this.confirmCameraButton.classList.toggle("btn-secondary", tiltPrimary);
+  }
+
+  setTiltButtonEnabled(enabled, label) {
+    if (!this.tiltModeButton) return;
+    this.tiltModeButton.disabled = !enabled;
+    if (label) {
+      this.tiltModeButton.textContent = label;
+    }
+  }
+
+  flashRecentered() {
+    if (!this.recenterTiltButton) return;
+    if (this.recenterFeedbackTimer) {
+      clearTimeout(this.recenterFeedbackTimer);
+    }
+    this.recenterTiltButton.textContent = "Centered!";
+    this.recenterFeedbackTimer = setTimeout(() => {
+      if (this.recenterTiltButton) {
+        this.recenterTiltButton.textContent = "Re-center Tilt";
+      }
+      this.recenterFeedbackTimer = null;
+    }, 800);
   }
 
   setCameraStatus(message, isError = false) {
@@ -142,7 +221,40 @@ export class UI {
     }
   }
 
-  setupButtons({ onStartCamera, onStartKeyboard, onRestart, onSwitchMode }) {
+  bindHoldButton(button, onChange) {
+    if (!button || !onChange) return;
+
+    const release = () => onChange(false);
+
+    button.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      if (button.setPointerCapture) {
+        try {
+          button.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore if pointer capture is unavailable
+        }
+      }
+      onChange(true);
+    });
+    button.addEventListener("pointerup", release);
+    button.addEventListener("pointercancel", release);
+    button.addEventListener("lostpointercapture", release);
+  }
+
+  setupButtons({
+    onStartTilt,
+    onStartCamera,
+    onStartKeyboard,
+    onRestart,
+    onSwitchMode,
+    onTouchBrakeChange,
+    onTouchTuckChange,
+    onRecenterTilt,
+  }) {
+    if (this.tiltModeButton && onStartTilt) {
+      this.tiltModeButton.addEventListener("click", onStartTilt);
+    }
     if (this.confirmCameraButton && onStartCamera) {
       this.confirmCameraButton.addEventListener("click", onStartCamera);
     }
@@ -154,6 +266,14 @@ export class UI {
     }
     if (this.switchModeButton && onSwitchMode) {
       this.switchModeButton.addEventListener("click", onSwitchMode);
+    }
+    this.bindHoldButton(this.touchBrakeButton, onTouchBrakeChange);
+    this.bindHoldButton(this.touchTuckButton, onTouchTuckChange);
+    if (this.recenterTiltButton && onRecenterTilt) {
+      this.recenterTiltButton.addEventListener("click", () => {
+        onRecenterTilt();
+        this.flashRecentered();
+      });
     }
   }
 }
