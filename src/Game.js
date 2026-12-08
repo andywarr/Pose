@@ -5,6 +5,7 @@ import { ParticleSystem } from "./Particles.js";
 import { UI } from "./UI.js";
 import { PoseController } from "./PoseController.js";
 import { TiltController } from "./TiltController.js";
+import { WakeLockManager } from "./WakeLockManager.js";
 import { isMobile } from "./device.js";
 
 const BEST_SCORE_KEY = "snowboard_pose_best_score_v2";
@@ -30,6 +31,7 @@ export class Game {
     this.poseController = null;
     this.tiltController = new TiltController();
     this.isMobile = isMobile();
+    this.wakeLock = new WakeLockManager(this.isMobile);
 
     // Control mode: "camera", "tilt" (mobile only), or "keyboard" (desktop only)
     this.controlMode = this.isMobile ? "tilt" : "camera";
@@ -228,6 +230,7 @@ export class Game {
   openModeSelector() {
     this.clearTimers();
     this.stopLoop();
+    this.wakeLock.disable();
     this.ui.setTiltControlsVisible(false);
     this.ui.hideGameOver();
     this.ui.hideCountdown();
@@ -264,6 +267,7 @@ export class Game {
 
   startPreGameSequence() {
     this.clearTimers();
+    this.wakeLock.enable();
     this.resetWorldEntities();
     this.draw();
     this.syncHUD();
@@ -522,6 +526,7 @@ export class Game {
     if (this.tiltController) {
       this.tiltController.stopTracking();
     }
+    this.wakeLock.disable();
     this.ui.setTiltControlsVisible(false);
 
     const isNewBest = this.score > this.bestScore && this.score > 0;

@@ -1,0 +1,45 @@
+<svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="skyBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0369a1" />
+      <stop offset="52%" stop-color="#0ea5e9" />
+      <stop offset="100%" stop-color="#38bdf8" />
+    </linearGradient>
+    <linearGradient id="snowSlope" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#f8fafc" />
+      <stop offset="100%" stop-color="#dbeafe" />
+    </linearGradient>
+    <linearGradient id="boardDeck" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f172a" />
+      <stop offset="35%" stop-color="#0284c7" />
+      <stop offset="72%" stop-color="#06b6d4" />
+      <stop offset="100%" stop-color="#f97316" />
+    </linearGradient>
+  </defs>
+
+  <!-- Full-bleed alpine sky background -->
+  <rect width="512" height="512" fill="url(#skyBg)" />
+
+  <!-- Subtle distant alpine mountain ridge -->
+  <path d="M0 330 L118 214 L212 292 L348 168 L512 310 L512 512 L0 512 Z" fill="#0284c7" opacity="0.38" />
+  <path d="M0 368 Q170 318 320 356 T512 332 L512 512 L0 512 Z" fill="url(#snowSlope)" />
+
+  <!-- Carved snow spray arc -->
+  <path d="M126 374 Q236 392 368 338" stroke="#ffffff" stroke-width="14" stroke-linecap="round" opacity="0.9" />
+  <circle cx="114" cy="364" r="9" fill="#ffffff" opacity="0.85" />
+  <circle cx="144" cy="390" r="6" fill="#ffffff" opacity="0.7" />
+  <circle cx="386" cy="326" r="7" fill="#ffffff" opacity="0.8" />
+
+  <!-- Freeride snowboard centered in safe zone (works as standard and maskable icon) -->
+  <g transform="translate(256 248) rotate(-28)">
+    <!-- Board snow shadow -->
+    <rect x="-136" y="-28" width="278" height="84" rx="42" fill="#0f172a" opacity="0.22" transform="translate(8 14)" />
+    <!-- Board base deck -->
+    <rect x="-140" y="-42" width="280" height="84" rx="42" fill="url(#boardDeck)" stroke="#f8fafc" stroke-width="8" />
+    <!-- Chevron graphic near nose -->
+    <path d="M62 -32 L98 0 L62 32 L40 32 L76 0 L40 -32 Z" fill="#fef08a" />
+    <!-- Bindings -->
+    <rect x="-66" y="-24" width="28" height="48" rx="9" fill="#1e293b" stroke="#94a3b8" stroke-width="3" transform="rotate(-10 -52 0)" />
+    <rect x="16" y="-24" width="28" height="48" rx="9" fill="#1e293b" stroke="#94a3b8" stroke-width="3" transform="rotate(14 30 0)" />
+  </g>
+</svg>
