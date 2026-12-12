@@ -37,6 +37,132 @@ export class UI {
     this.waitingMessage = document.getElementById("waitingMessage");
     this.restartButton = document.getElementById("restartButton");
     this.switchModeButton = document.getElementById("switchModeButton");
+
+    // Multiplayer UI elements
+    this.playerNameInput = document.getElementById("playerNameInput");
+    this.mpSetupView = document.getElementById("mpSetupView");
+    this.mpRoomView = document.getElementById("mpRoomView");
+    this.mpErrorText = document.getElementById("mpErrorText");
+    this.hostRoomButton = document.getElementById("hostRoomButton");
+    this.joinRoomForm = document.getElementById("joinRoomForm");
+    this.joinCodeInput = document.getElementById("joinCodeInput");
+    this.roomCodeDisplay = document.getElementById("roomCodeDisplay");
+    this.shareLinkValue = document.getElementById("shareLinkValue");
+    this.nativeShareButton = document.getElementById("nativeShareButton");
+    this.leaveRoomButton = document.getElementById("leaveRoomButton");
+    this.mpPresenceDot = document.getElementById("mpPresenceDot");
+    this.mpPresenceStatus = document.getElementById("mpPresenceStatus");
+    this.lobbyRoster = document.getElementById("lobbyRoster");
+
+    // In-game Squad HUD & Toast
+    this.squadHud = document.getElementById("squadHud");
+    this.hudRoomCode = document.getElementById("hudRoomCode");
+    this.hudSquadDots = document.getElementById("hudSquadDots");
+    this.mpToast = document.getElementById("mpToast");
+    this.mpToastDot = document.getElementById("mpToastDot");
+    this.mpToastText = document.getElementById("mpToastText");
+    this.toastTimer = null;
+
+    // Game Over Squad Standings
+    this.mpStandings = document.getElementById("mpStandings");
+    this.mpStandingsList = document.getElementById("mpStandingsList");
+
+    // Copy button state (Invoker Commands + accessible role="status" feedback)
+    this.copyTimers = new WeakMap();
+    this.lastCopyAnnouncement = "";
+    this.initCopyCommands();
+  }
+
+  initCopyCommands() {
+    const legacyCopy = (text) => {
+      const previousFocus = document.activeElement;
+      const field = Object.assign(document.createElement("textarea"), { value: text });
+      field.setAttribute("readonly", "");
+      field.style.cssText = "position:fixed;inset-block-start:0;opacity:0";
+      document.body.append(field);
+      field.select();
+      try {
+        return document.execCommand("copy");
+      } finally {
+        field.remove();
+        previousFocus?.focus?.({ preventScroll: true });
+      }
+    };
+
+    const reportCopy = (button, ok) => {
+      const tip = button.nextElementSibling;
+      clearTimeout(this.copyTimers.get(button));
+      button.removeAttribute("data-copied");
+      button.removeAttribute("data-failed");
+
+      let message = ok ? "Copied!" : "Copy failed";
+      if (message === this.lastCopyAnnouncement) {
+        message += "\u00A0";
+      }
+      this.lastCopyAnnouncement = message;
+
+      if (tip) tip.textContent = "";
+      void button.offsetWidth;
+      button.setAttribute(ok ? "data-copied" : "data-failed", "");
+      requestAnimationFrame(() => {
+        if (tip) tip.textContent = message;
+      });
+
+      this.copyTimers.set(
+        button,
+        setTimeout(() => {
+          button.removeAttribute("data-copied");
+          button.removeAttribute("data-failed");
+          if (tip) tip.textContent = "";
+        }, 2000)
+      );
+    };
+
+    const performCopy = async (button, target) => {
+      if (!button || !target) return;
+      const text = target.matches("input, textarea")
+        ? target.value.trim()
+        : target.innerText.trim();
+      if (!text) return;
+
+      try {
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(text);
+        } else if (!legacyCopy(text)) {
+          throw new Error("Copy failed");
+        }
+        reportCopy(button, true);
+      } catch {
+        if (legacyCopy(text)) {
+          reportCopy(button, true);
+        } else {
+          reportCopy(button, false);
+        }
+      }
+    };
+
+    // Register either native Invoker Commands OR fallback click delegation, never both
+    if ("CommandEvent" in window) {
+      document.addEventListener(
+        "command",
+        (event) => {
+          if (event.command === "--copy") {
+            performCopy(event.source, event.target);
+          }
+        },
+        true
+      );
+    } else {
+      document.addEventListener("click", (event) => {
+        if (event.defaultPrevented) return;
+        const button = event.target.closest('button[command="--copy"]');
+        if (!button) return;
+        const target = document.getElementById(button.getAttribute("commandfor"));
+        if (target) {
+          performCopy(button, target);
+        }
+      });
+    }
   }
 
   updateHUD({ score, bestScore, distanceMeters, speedKmh, speedRatio, stateLabel, poseInput, tiltInput }) {
@@ -78,6 +204,185 @@ export class UI {
     if (this.touchTuckButton && tiltInput) {
       this.touchTuckButton.classList.toggle("active", Boolean(tiltInput.tuck));
     }
+  }
+
+  setPlayerNameValue(name) {
+    if (this.playerNameInput) {
+      this.playerNameInput.value = name || "";
+    }
+  }
+
+  setMultiplayerError(message) {
+    if (!this.mpErrorText) return;
+    if (!message) {
+      this.mpErrorText.textContent = "";
+      this.mpErrorText.classList.add("hidden");
+    } else {
+      this.mpErrorText.textContent = message;
+      this.mpErrorText.classList.remove("hidden");
+    }
+  }
+
+  setMultiplayerRoomState({ active, roomCode, shareLink }) {
+    this.setMultiplayerError("");
+
+    if (this.mpSetupView) {
+      this.mpSetupView.classList.toggle("hidden", active);
+    }
+    if (this.mpRoomView) {
+      this.mpRoomView.classList.toggle("hidden", !active);
+    }
+    if (this.squadHud) {
+      this.squadHud.classList.toggle("hidden", !active);
+    }
+
+    if (active && roomCode) {
+      if (this.roomCodeDisplay) this.roomCodeDisplay.textContent = roomCode;
+      if (this.hudRoomCode) this.hudRoomCode.textContent = roomCode;
+      if (this.shareLinkValue) this.shareLinkValue.value = shareLink || "";
+      if (this.nativeShareButton) {
+        const canNativeShare = typeof navigator.share === "function";
+        this.nativeShareButton.classList.toggle("hidden", !canNativeShare);
+      }
+    } else {
+      if (this.joinCodeInput) this.joinCodeInput.value = "";
+      if (this.shareLinkValue) this.shareLinkValue.value = "";
+    }
+  }
+
+  formatStatusLabel(status) {
+    if (status === "riding") return "Shredding";
+    if (status === "countdown") return "Dropping in";
+    if (status === "crashed") return "Wiped Out";
+    return "Ready";
+  }
+
+  updateMultiplayerRoster(players, active) {
+    if (!active) {
+      if (this.lobbyRoster) this.lobbyRoster.replaceChildren();
+      if (this.hudSquadDots) this.hudSquadDots.replaceChildren();
+      if (this.mpStandings) this.mpStandings.classList.add("hidden");
+      return;
+    }
+
+    const total = players.length;
+    const remoteRiding = players.filter((p) => !p.isLocal && p.status === "riding");
+
+    if (this.mpPresenceDot) {
+      this.mpPresenceDot.classList.toggle("joined", total > 1);
+      this.mpPresenceDot.classList.toggle("waiting", total <= 1);
+    }
+
+    if (this.mpPresenceStatus) {
+      if (total <= 1) {
+        this.mpPresenceStatus.textContent = "Share the code or link — waiting for friends to join…";
+      } else if (remoteRiding.length > 0) {
+        this.mpPresenceStatus.textContent = `${total} riders joined • ${remoteRiding[0].name} is on the slope — drop in to shred together!`;
+      } else {
+        this.mpPresenceStatus.textContent = `${total} riders joined — choose your controls to drop in!`;
+      }
+    }
+
+    // 1. Lobby roster pills
+    if (this.lobbyRoster) {
+      const frag = document.createDocumentFragment();
+      for (const p of players) {
+        const li = document.createElement("li");
+        li.className = `mp-roster-item${p.isLocal ? " is-local" : ""}`;
+
+        const dot = document.createElement("span");
+        dot.className = "mp-roster-dot";
+        dot.style.backgroundColor = p.color;
+
+        const nameSpan = document.createElement("span");
+        nameSpan.textContent = p.isLocal ? `${p.name} (You)` : p.name;
+
+        const stateSpan = document.createElement("span");
+        stateSpan.className = `mp-roster-state state-${p.status || "lobby"}`;
+        stateSpan.textContent = this.formatStatusLabel(p.status);
+
+        li.append(dot, nameSpan, stateSpan);
+        frag.append(li);
+      }
+      this.lobbyRoster.replaceChildren(frag);
+    }
+
+    // 2. Top-center in-game Squad HUD chips
+    if (this.hudSquadDots) {
+      const frag = document.createDocumentFragment();
+      for (const p of players) {
+        const chip = document.createElement("span");
+        chip.className = `hud-rider-chip${p.status === "crashed" ? " is-crashed" : ""}`;
+        chip.title = `${p.name} — ${this.formatStatusLabel(p.status)}`;
+
+        const dot = document.createElement("span");
+        dot.className = "hud-rider-dot";
+        dot.style.backgroundColor = p.color;
+
+        const label = document.createElement("span");
+        label.textContent = p.isLocal ? "You" : p.name;
+
+        chip.append(dot, label);
+        frag.append(chip);
+      }
+      this.hudSquadDots.replaceChildren(frag);
+    }
+
+    // 3. Game Over Squad Standings (if visible)
+    if (this.mpStandings && this.mpStandingsList) {
+      this.mpStandings.classList.toggle("hidden", total <= 1);
+      if (total > 1) {
+        const sorted = players.slice().sort((a, b) => (b.score || 0) - (a.score || 0));
+        const frag = document.createDocumentFragment();
+        for (const p of sorted) {
+          const li = document.createElement("li");
+          li.className = "mp-standing-row";
+
+          const left = document.createElement("span");
+          left.className = "mp-standing-left";
+
+          const dot = document.createElement("span");
+          dot.className = "mp-roster-dot";
+          dot.style.backgroundColor = p.color;
+
+          const nameSpan = document.createElement("span");
+          nameSpan.textContent = p.isLocal ? `${p.name} (You)` : p.name;
+          left.append(dot, nameSpan);
+
+          const right = document.createElement("span");
+          right.className = "mp-standing-right";
+
+          const stateSpan = document.createElement("span");
+          stateSpan.className = `mp-roster-state state-${p.status || "lobby"}`;
+          stateSpan.textContent = this.formatStatusLabel(p.status);
+
+          const scoreSpan = document.createElement("strong");
+          scoreSpan.textContent = `${(p.score || 0).toLocaleString()} pts`;
+
+          right.append(stateSpan, scoreSpan);
+          li.append(left, right);
+          frag.append(li);
+        }
+        this.mpStandingsList.replaceChildren(frag);
+      }
+    }
+  }
+
+  showMultiplayerToast(message, color = "#38bdf8") {
+    if (!this.mpToast || !this.mpToastText) return;
+    if (this.toastTimer) {
+      clearTimeout(this.toastTimer);
+    }
+    if (this.mpToastDot) {
+      this.mpToastDot.style.backgroundColor = color;
+    }
+    this.mpToastText.textContent = message;
+    this.mpToast.classList.add("visible");
+
+    this.toastTimer = setTimeout(() => {
+      this.mpToast.classList.remove("visible");
+      this.toastTimer = null;
+    }, 3200);
   }
 
   setCameraVisible(visible) {
@@ -251,6 +556,11 @@ export class UI {
     onTouchBrakeChange,
     onTouchTuckChange,
     onRecenterTilt,
+    onHostRoom,
+    onJoinRoom,
+    onLeaveRoom,
+    onNativeShare,
+    onNameChange,
   }) {
     if (this.tiltModeButton && onStartTilt) {
       this.tiltModeButton.addEventListener("click", onStartTilt);
@@ -273,6 +583,35 @@ export class UI {
       this.recenterTiltButton.addEventListener("click", () => {
         onRecenterTilt();
         this.flashRecentered();
+      });
+    }
+
+    if (this.hostRoomButton && onHostRoom) {
+      this.hostRoomButton.addEventListener("click", onHostRoom);
+    }
+    if (this.joinRoomForm && onJoinRoom) {
+      this.joinRoomForm.addEventListener("submit", (e) => {
+        e.preventDefault();
+        onJoinRoom(this.joinCodeInput ? this.joinCodeInput.value : "");
+      });
+    }
+    if (this.joinCodeInput) {
+      this.joinCodeInput.addEventListener("input", () => {
+        this.joinCodeInput.value = this.joinCodeInput.value
+          .toUpperCase()
+          .replace(/[^A-Z0-9]/g, "");
+        this.setMultiplayerError("");
+      });
+    }
+    if (this.leaveRoomButton && onLeaveRoom) {
+      this.leaveRoomButton.addEventListener("click", onLeaveRoom);
+    }
+    if (this.nativeShareButton && onNativeShare) {
+      this.nativeShareButton.addEventListener("click", onNativeShare);
+    }
+    if (this.playerNameInput && onNameChange) {
+      this.playerNameInput.addEventListener("input", () => {
+        onNameChange(this.playerNameInput.value);
       });
     }
   }

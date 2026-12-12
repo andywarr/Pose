@@ -30,6 +30,27 @@
         <div id="steerIndicator" class="steer-indicator">FALL LINE</div>
       </div>
 
+      <!-- Top-Center Multiplayer Squad HUD (shown in multiplayer rooms) -->
+      <div id="squadHud" class="hud-panel hud-center hidden" aria-label="Multiplayer squad status">
+        <span class="copy-wrap">
+          <button
+            id="hudCopyLinkButton"
+            type="button"
+            class="hud-code-chip"
+            command="--copy"
+            commandfor="shareLinkValue"
+            aria-label="Copy multiplayer join link"
+            title="Click to copy invite link"
+          >
+            <span class="hud-code-label">ROOM</span>
+            <span id="hudRoomCode" class="hud-code-value">-----</span>
+          </button>
+          <span class="copy-tip" role="status"></span>
+        </span>
+        <div class="hud-squad-divider"></div>
+        <div id="hudSquadDots" class="hud-squad-dots" aria-label="Joined riders"></div>
+      </div>
+
       <!-- Top-Right Score & Distance HUD -->
       <div class="hud-panel hud-right" aria-live="off">
         <div class="stat-group">
@@ -46,6 +67,12 @@
           <span class="stat-label">BEST</span>
           <span id="bestScoreValue" class="stat-value stat-sub">0</span>
         </div>
+      </div>
+
+      <!-- Live Multiplayer Join/Leave Toast Notification -->
+      <div id="mpToast" class="mp-toast" role="status" aria-live="polite" aria-atomic="true">
+        <span id="mpToastDot" class="mp-toast-dot" aria-hidden="true"></span>
+        <span id="mpToastText"></span>
       </div>
 
       <!-- Styled Webcam Preview Feed -->
@@ -98,20 +125,117 @@
               <span id="finalCloseCalls" class="summary-value">0</span>
             </div>
           </div>
+          <div id="mpStandings" class="mp-standings hidden">
+            <div class="mp-standings-title">Squad on the Slope</div>
+            <ul id="mpStandingsList" class="mp-standings-list"></ul>
+          </div>
           <div class="modal-actions">
-            <button id="restartButton" class="btn-primary">Drop In Again</button>
-            <button id="switchModeButton" class="btn-secondary">Controls / Mode</button>
+            <button id="restartButton" type="button" class="btn-primary">Drop In Again</button>
+            <button id="switchModeButton" type="button" class="btn-secondary">Controls / Lobby</button>
           </div>
           <p id="restartHint" class="hint-text">Press Enter or R to restart instantly</p>
         </div>
       </div>
 
-      <!-- Instruction Modal -->
+      <!-- Instruction & Multiplayer Lobby Modal -->
       <div id="instructionModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="howToPlayTitle">
         <div class="modal-card intro-card">
           <div class="eyebrow">ALPINE FREERIDE</div>
           <h2 id="howToPlayTitle">Snowboard Pose</h2>
-          <p class="subtitle">Carve down the mountain, build speed on the fall line, and thread tight lines for close-call bonuses.</p>
+          <p class="subtitle">Carve down the mountain solo or share a join code to shred the same slope with friends.</p>
+
+          <!-- Multiplayer Squad Panel -->
+          <section class="mp-panel" aria-label="Multiplayer lobby">
+            <div class="mp-panel-header">
+              <span class="mp-eyebrow">MULTIPLAYER SQUAD</span>
+              <div class="mp-name-field">
+                <label for="playerNameInput" class="sr-only">Rider name</label>
+                <input
+                  id="playerNameInput"
+                  type="text"
+                  class="mp-name-input"
+                  maxlength="14"
+                  placeholder="Your name"
+                  autocomplete="nickname"
+                />
+              </div>
+            </div>
+
+            <!-- Setup State: Host or Join with Code -->
+            <div id="mpSetupView" class="mp-setup-view">
+              <button id="hostRoomButton" type="button" class="btn-mp-host">
+                Create Join Code
+              </button>
+              <span class="mp-or" aria-hidden="true">or</span>
+              <form id="joinRoomForm" class="mp-join-form" novalidate>
+                <label for="joinCodeInput" class="sr-only">Join code</label>
+                <input
+                  id="joinCodeInput"
+                  type="text"
+                  class="mp-code-input"
+                  placeholder="ENTER CODE"
+                  maxlength="8"
+                  autocomplete="off"
+                  autocapitalize="characters"
+                  spellcheck="false"
+                />
+                <button id="joinRoomButton" type="submit" class="btn-mp-join">Join</button>
+              </form>
+            </div>
+            <p id="mpErrorText" class="mp-error-text hidden" role="alert"></p>
+
+            <!-- Active Room State: Share Code, Share Link & Joined Riders -->
+            <div id="mpRoomView" class="mp-room-view hidden">
+              <input id="shareLinkValue" type="text" class="sr-only" readonly aria-hidden="true" tabindex="-1" />
+              <div class="mp-code-bar">
+                <div class="mp-code-block">
+                  <span class="mp-code-caption">JOIN CODE</span>
+                  <code id="roomCodeDisplay" class="mp-code-display">-----</code>
+                </div>
+                <div class="mp-share-actions">
+                  <span class="copy-wrap">
+                    <button
+                      id="copyCodeButton"
+                      type="button"
+                      class="btn-chip"
+                      command="--copy"
+                      commandfor="roomCodeDisplay"
+                    >
+                      Copy Code
+                    </button>
+                    <span class="copy-tip" role="status"></span>
+                  </span>
+                  <span class="copy-wrap">
+                    <button
+                      id="copyLinkButton"
+                      type="button"
+                      class="btn-chip btn-chip-accent"
+                      command="--copy"
+                      commandfor="shareLinkValue"
+                    >
+                      Copy Link
+                    </button>
+                    <span class="copy-tip" role="status"></span>
+                  </span>
+                  <button id="nativeShareButton" type="button" class="btn-chip hidden">
+                    Share
+                  </button>
+                  <button id="leaveRoomButton" type="button" class="btn-chip btn-chip-ghost" aria-label="Leave multiplayer room">
+                    Leave
+                  </button>
+                </div>
+              </div>
+
+              <div class="mp-presence-row">
+                <span id="mpPresenceDot" class="mp-presence-dot waiting" aria-hidden="true"></span>
+                <span id="mpPresenceStatus" class="mp-presence-status" role="status" aria-live="polite">
+                  Share code or link — waiting for friends to join…
+                </span>
+              </div>
+
+              <ul id="lobbyRoster" class="mp-roster" aria-label="Players in room"></ul>
+            </div>
+          </section>
 
           <div class="controls-grid">
             <div id="tiltControlBox" class="control-box hidden">
@@ -143,9 +267,9 @@
           <p id="cameraStatus" class="camera-status">Checking webcam...</p>
 
           <div class="modal-actions">
-            <button id="tiltModeButton" class="btn-primary hidden">Shred with Tilt</button>
-            <button id="confirmInstructions" class="btn-primary" disabled>Loading Camera...</button>
-            <button id="keyboardModeButton" class="btn-secondary">Play with Keyboard</button>
+            <button id="tiltModeButton" type="button" class="btn-primary hidden">Shred with Tilt</button>
+            <button id="confirmInstructions" type="button" class="btn-primary" disabled>Loading Camera...</button>
+            <button id="keyboardModeButton" type="button" class="btn-secondary">Play with Keyboard</button>
           </div>
         </div>
       </div>

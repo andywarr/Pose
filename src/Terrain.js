@@ -10,15 +10,13 @@ export class Terrain {
     this.width = canvasWidth;
     this.height = canvasHeight;
 
-    // World camera offset (tracks cumulative rider travel)
-    this.worldX = 0;
-    this.worldY = 0;
+    // World-space top-left corner of the viewport camera
+    this.worldX = -canvasWidth * 0.5;
+    this.worldY = -Math.max(130, Math.min(canvasHeight * 0.27, 230));
 
-    // Persistent snowboard carve track segments in world space
-    this.tracks = [];
-    this.maxTracks = 240;
-    this.lastTrackX = null;
-    this.lastTrackY = null;
+    // Persistent snowboard carve track segments in world space per rider
+    this.riderTracks = new Map();
+    this.maxTracksPerRider = 220;
 
     // Ambient falling snowflakes (viewport space with parallax depth)
     this.snowflakes = [];
@@ -49,48 +47,93 @@ export class Terrain {
     this.initSnowflakes();
   }
 
-  reset() {
-    this.worldX = 0;
-    this.worldY = 0;
-    this.tracks = [];
-    this.lastTrackX = null;
-    this.lastTrackY = null;
+  reset(cameraX = -this.width * 0.5, cameraY = -Math.max(130, Math.min(this.height * 0.27, 230))) {
+    this.worldX = cameraX;
+    this.worldY = cameraY;
+    this.riderTracks.clear();
     this.windStreaks = [];
   }
 
-  update(moveX, moveY, player, dt) {
-    this.worldX += moveX;
-    this.worldY += moveY;
+  setCamera(cameraX, cameraY) {
+    this.worldX = cameraX;
+    this.worldY = cameraY;
+  }
 
-    // Record carved track point in world coordinates
-    const riderWorldX = this.worldX + player.x;
-    const riderWorldY = this.worldY + player.y;
-
-    if (this.lastTrackX === null) {
-      this.lastTrackX = riderWorldX;
-      this.lastTrackY = riderWorldY;
-    } else {
-      const dx = riderWorldX - this.lastTrackX;
-      const dy = riderWorldY - this.lastTrackY;
-      const dist = Math.hypot(dx, dy);
-
-      if (dist >= 4) {
-        const edgeIntensity = Math.min(1, Math.abs(player.carveIntensity) + Math.abs(player.slipAngle) * 1.6);
-        this.tracks.push({
-          x: riderWorldX,
-          y: riderWorldY,
-          angle: player.boardAngle,
-          edge: edgeIntensity,
-          lean: player.lean,
-          speedRatio: player.speedRatio,
-        });
-        if (this.tracks.length > this.maxTracks) {
-          this.tracks.shift();
-        }
-        this.lastTrackX = riderWorldX;
-        this.lastTrackY = riderWorldY;
-      }
+  recordTrackPoint(riderId, worldX, worldY, boardAngle, edgeIntensity, lean, speedRatio) {
+    let record = this.riderTracks.get(riderId);
+    if (!record) {
+      record = {
+        points: [],
+        lastX: worldX,
+        lastY: worldY,
+      };
+      this.riderTracks.set(riderId, record);
+      return;
     }
+
+    const dx = worldX - record.lastX;
+    const dy = worldY - record.lastY;
+    const dist = Math.hypot(dx, dy);
+
+    // If a rider respawned far away, start a fresh continuous ribbon without connecting across the mountain
+    if (dist > 140) {
+      record.lastX = worldX;
+      record.lastY = worldY;
+      record.points.push({
+        x: worldX,
+        y: worldY,
+        angle: boardAngle,
+        edge: edgeIntensity,
+        lean,
+        speedRatio,
+        break: true,
+      });
+      if (record.points.length > this.maxTracksPerRider) {
+        record.points.shift();
+      }
+      return;
+    }
+
+    if (dist >= 4) {
+      record.points.push({
+        x: worldX,
+        y: worldY,
+        angle: boardAngle,
+        edge: edgeIntensity,
+        lean,
+        speedRatio,
+        break: false,
+      });
+      if (record.points.length > this.maxTracksPerRider) {
+        record.points.shift();
+      }
+      record.lastX = worldX;
+      record.lastY = worldY;
+    }
+  }
+
+  removeRiderTracks(riderId) {
+    this.riderTracks.delete(riderId);
+  }
+
+  update(cameraX, cameraY, moveX, moveY, player, dt) {
+    this.worldX = cameraX;
+    this.worldY = cameraY;
+
+    // Record local rider carved track point in world coordinates
+    const edgeIntensity = Math.min(
+      1,
+      Math.abs(player.carveIntensity) + Math.abs(player.slipAngle) * 1.6
+    );
+    this.recordTrackPoint(
+      "local",
+      player.worldX,
+      player.worldY,
+      player.boardAngle,
+      edgeIntensity,
+      player.lean,
+      player.speedRatio
+    );
 
     // Update ambient snowflakes with parallax response to movement
     const t = performance.now() * 0.001;
@@ -143,7 +186,7 @@ export class Terrain {
     // 3. Deterministic world-space snow terrain features (drifts, icy patches, moguls, piste markers, glints)
     this.drawTerrainFeatures(ctx);
 
-    // 4. Persistent carved snowboard tracks
+    // 4. Persistent carved snowboard tracks (local + remote riders)
     this.drawTracks(ctx);
   }
 
@@ -279,18 +322,17 @@ export class Terrain {
       }
     }
 
-    // Subtle trail marker poles every ~750px vertically along wide alpine lane boundaries
-    const laneHalfWidth = Math.max(360, this.width * 0.42);
+    // Shared world-space trail marker poles anchored around worldX = 0
+    const laneHalfWidth = 440;
     const poleSpacing = 480;
     const minPoleY = Math.floor((this.worldY - 120) / poleSpacing) * poleSpacing;
     const maxPoleY = this.worldY + this.height + 160;
-    const centerWorldX = this.width * 0.5;
 
     for (let wy = minPoleY; wy <= maxPoleY; wy += poleSpacing) {
       const sy = wy - this.worldY;
       const meander = Math.sin(wy * 0.00055) * 280;
-      const leftX = centerWorldX + meander - laneHalfWidth - this.worldX;
-      const rightX = centerWorldX + meander + laneHalfWidth - this.worldX;
+      const leftX = meander - laneHalfWidth - this.worldX;
+      const rightX = meander + laneHalfWidth - this.worldX;
       const isAlt = Math.abs(Math.round(wy / poleSpacing)) % 2 === 0;
 
       if (leftX > -40 && leftX < this.width + 40) {
@@ -337,62 +379,71 @@ export class Terrain {
   }
 
   drawTracks(ctx) {
-    if (this.tracks.length < 2) return;
+    if (this.riderTracks.size === 0) return;
 
     ctx.save();
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
 
-    for (let i = 1; i < this.tracks.length; i++) {
-      const prev = this.tracks[i - 1];
-      const curr = this.tracks[i];
+    for (const record of this.riderTracks.values()) {
+      const tracks = record.points;
+      if (tracks.length < 2) continue;
 
-      const x1 = prev.x - this.worldX;
-      const y1 = prev.y - this.worldY;
-      const x2 = curr.x - this.worldX;
-      const y2 = curr.y - this.worldY;
+      for (let i = 1; i < tracks.length; i++) {
+        const prev = tracks[i - 1];
+        const curr = tracks[i];
+        if (curr.break) continue;
 
-      // Skip huge gaps or offscreen segments
-      if (
-        Math.hypot(x2 - x1, y2 - y1) > 90 ||
-        (y1 < -80 && y2 < -80) ||
-        (y1 > this.height + 80 && y2 > this.height + 80)
-      ) {
-        continue;
-      }
+        const x1 = prev.x - this.worldX;
+        const y1 = prev.y - this.worldY;
+        const x2 = curr.x - this.worldX;
+        const y2 = curr.y - this.worldY;
 
-      const ageFactor = i / this.tracks.length; // 0 (oldest) -> 1 (newest)
-      const fade = Math.min(1, ageFactor * 1.35);
-      const trackWidth = 10 + curr.edge * 9;
+        // Skip huge gaps or offscreen segments
+        if (
+          Math.hypot(x2 - x1, y2 - y1) > 95 ||
+          (y1 < -80 && y2 < -80) ||
+          (y1 > this.height + 80 && y2 > this.height + 80) ||
+          (x1 < -80 && x2 < -80) ||
+          (x1 > this.width + 80 && x2 > this.width + 80)
+        ) {
+          continue;
+        }
 
-      // Shaded snow trench groove
-      ctx.strokeStyle = `rgba(150, 186, 218, ${(0.18 + curr.edge * 0.24) * fade})`;
-      ctx.lineWidth = trackWidth;
-      ctx.beginPath();
-      ctx.moveTo(x1, y1);
-      ctx.lineTo(x2, y2);
-      ctx.stroke();
+        const ageFactor = i / tracks.length; // 0 (oldest) -> 1 (newest)
+        const fade = Math.min(1, ageFactor * 1.35);
+        const trackWidth = 10 + curr.edge * 9;
 
-      // Inner bright compressed snow core
-      ctx.strokeStyle = `rgba(226, 241, 252, ${0.42 * fade})`;
-      ctx.lineWidth = trackWidth * 0.48;
-      ctx.beginPath();
-      ctx.moveTo(x1, y1);
-      ctx.lineTo(x2, y2);
-      ctx.stroke();
-
-      // Raised sunlit snow berm along the outside of a hard carve
-      if (curr.edge > 0.22) {
-        const perpX = Math.cos(curr.angle) * (trackWidth * 0.52) * Math.sign(curr.lean || 1);
-        const perpY = Math.sin(curr.angle) * (trackWidth * 0.52) * Math.sign(curr.lean || 1);
-        ctx.strokeStyle = `rgba(255, 255, 255, ${0.55 * curr.edge * fade})`;
-        ctx.lineWidth = 2.4;
+        // Shaded snow trench groove
+        ctx.strokeStyle = `rgba(150, 186, 218, ${(0.18 + curr.edge * 0.24) * fade})`;
+        ctx.lineWidth = trackWidth;
         ctx.beginPath();
-        ctx.moveTo(x1 + perpX, y1 + perpY);
-        ctx.lineTo(x2 + perpX, y2 + perpY);
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
         ctx.stroke();
+
+        // Inner bright compressed snow core
+        ctx.strokeStyle = `rgba(226, 241, 252, ${0.42 * fade})`;
+        ctx.lineWidth = trackWidth * 0.48;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+
+        // Raised sunlit snow berm along the outside of a hard carve
+        if (curr.edge > 0.22) {
+          const perpX = Math.cos(curr.angle) * (trackWidth * 0.52) * Math.sign(curr.lean || 1);
+          const perpY = Math.sin(curr.angle) * (trackWidth * 0.52) * Math.sign(curr.lean || 1);
+          ctx.strokeStyle = `rgba(255, 255, 255, ${0.55 * curr.edge * fade})`;
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          ctx.moveTo(x1 + perpX, y1 + perpY);
+          ctx.lineTo(x2 + perpX, y2 + perpY);
+          ctx.stroke();
+        }
       }
     }
+
     ctx.restore();
   }
 

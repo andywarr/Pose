@@ -1,4 +1,5 @@
 import { Player } from "./Player.js";
+import { RemotePlayer } from "./RemotePlayer.js";
 import { ObstacleManager } from "./Obstacles.js";
 import { Terrain } from "./Terrain.js";
 import { ParticleSystem } from "./Particles.js";
@@ -6,6 +7,7 @@ import { UI } from "./UI.js";
 import { PoseController } from "./PoseController.js";
 import { TiltController } from "./TiltController.js";
 import { WakeLockManager } from "./WakeLockManager.js";
+import { MultiplayerManager, readJoinCodeFromURL } from "./MultiplayerManager.js";
 import { isMobile } from "./device.js";
 
 const BEST_SCORE_KEY = "snowboard_pose_best_score_v2";
@@ -26,12 +28,27 @@ export class Game {
     // World & game entities
     this.terrain = null;
     this.player = null;
+    this.remotePlayers = new Map();
     this.obstacleManager = null;
     this.particles = new ParticleSystem();
     this.poseController = null;
     this.tiltController = new TiltController();
     this.isMobile = isMobile();
     this.wakeLock = new WakeLockManager(this.isMobile);
+
+    // Multiplayer session manager
+    this.multiplayer = new MultiplayerManager({
+      onPlayersChanged: (players) => this.handlePlayersChanged(players),
+      onPlayerJoined: (player) => this.handlePlayerJoined(player),
+      onPlayerLeft: (player) => this.handlePlayerLeft(player),
+      onRemoteState: (summary, state) => this.handleRemoteState(summary, state),
+      onRemoteCrash: (summary, state) => this.handleRemoteCrash(summary, state),
+      onRunStarted: ({ player }) => {
+        if (!this.gameStarted) {
+          this.ui.showMultiplayerToast(`${player.name} dropped in!`, player.color);
+        }
+      },
+    });
 
     // Control mode: "camera", "tilt" (mobile only), or "keyboard" (desktop only)
     this.controlMode = this.isMobile ? "tilt" : "camera";
@@ -78,6 +95,10 @@ export class Game {
     this.startKeyboardMode = this.startKeyboardMode.bind(this);
     this.restart = this.restart.bind(this);
     this.openModeSelector = this.openModeSelector.bind(this);
+    this.hostMultiplayerRoom = this.hostMultiplayerRoom.bind(this);
+    this.joinMultiplayerRoom = this.joinMultiplayerRoom.bind(this);
+    this.leaveMultiplayerRoom = this.leaveMultiplayerRoom.bind(this);
+    this.shareNativeLink = this.shareNativeLink.bind(this);
   }
 
   async initialize() {
@@ -91,6 +112,7 @@ export class Game {
     this.syncHUD();
 
     this.ui.applyDeviceMode(this.isMobile);
+    this.ui.setPlayerNameValue(this.multiplayer.getLocalName());
     this.ui.showInstructions();
     this.ui.setTiltControlsVisible(false);
     if (this.isMobile && !TiltController.isSupported()) {
@@ -112,9 +134,20 @@ export class Game {
       onTouchBrakeChange: (active) => this.tiltController.setTouchBrake(active),
       onTouchTuckChange: (active) => this.tiltController.setTouchTuck(active),
       onRecenterTilt: () => this.tiltController.recenter(),
+      onHostRoom: this.hostMultiplayerRoom,
+      onJoinRoom: this.joinMultiplayerRoom,
+      onLeaveRoom: this.leaveMultiplayerRoom,
+      onNativeShare: this.shareNativeLink,
+      onNameChange: (name) => this.multiplayer.setLocalName(name),
     });
 
-    // Initialize Pose Controller asynchronously so keyboard mode is immediately available too
+    // If opened via a shared join link (?join=CODE), join the room automatically
+    const urlJoinCode = readJoinCodeFromURL();
+    if (urlJoinCode) {
+      this.joinMultiplayerRoom(urlJoinCode);
+    }
+
+    // Initialize Pose Controller asynchronously so keyboard/tilt modes are immediately available
     const videoWidth = Math.max(180, Math.round(window.innerWidth / 5));
     const videoHeight = Math.max(135, Math.round(window.innerHeight / 5));
     this.poseController = new PoseController(
@@ -142,6 +175,143 @@ export class Game {
     }
   }
 
+  hostMultiplayerRoom() {
+    const result = this.multiplayer.hostRoom();
+    if (!result.ok) {
+      this.ui.setMultiplayerError(result.error);
+      return;
+    }
+    this.syncRoomUI();
+    this.ui.showMultiplayerToast(`Room ${result.code} created — share code or link!`, this.multiplayer.getLocalSummary().color);
+  }
+
+  joinMultiplayerRoom(rawCode) {
+    const result = this.multiplayer.joinRoom(rawCode, { isHost: false });
+    if (!result.ok) {
+      this.ui.setMultiplayerError(result.error);
+      return;
+    }
+    this.syncRoomUI();
+    this.ui.showMultiplayerToast(`Joined room ${result.code}!`, this.multiplayer.getLocalSummary().color);
+  }
+
+  leaveMultiplayerRoom() {
+    this.multiplayer.leaveRoom();
+    this.remotePlayers.clear();
+    this.ui.setMultiplayerRoomState({ active: false, roomCode: null, shareLink: "" });
+    this.ui.updateMultiplayerRoster([], false);
+    if (this.player) {
+      this.player.setColorIndex(0);
+    }
+    if (this.obstacleManager) {
+      this.obstacleManager.setSeed(this.multiplayer.getMountainSeed());
+    }
+    this.draw();
+  }
+
+  async shareNativeLink() {
+    if (!this.multiplayer.active || typeof navigator.share !== "function") return;
+    const code = this.multiplayer.roomCode;
+    const url = this.multiplayer.getShareLink();
+    try {
+      await navigator.share({
+        title: "Snowboard Pose — Join my slope!",
+        text: `Shred down the mountain with me! Join code: ${code}`,
+        url,
+      });
+    } catch {
+      // User dismissed share sheet
+    }
+  }
+
+  syncRoomUI() {
+    this.ui.setMultiplayerRoomState({
+      active: this.multiplayer.active,
+      roomCode: this.multiplayer.roomCode,
+      shareLink: this.multiplayer.getShareLink(),
+    });
+    this.ui.updateMultiplayerRoster(this.multiplayer.getAllPlayers(), this.multiplayer.active);
+
+    if (this.player) {
+      this.player.setColorIndex(this.multiplayer.localColorIndex);
+    }
+    if (this.obstacleManager) {
+      this.obstacleManager.setSeed(this.multiplayer.getMountainSeed());
+      const { cameraX, cameraY } = this.player.getCamera();
+      this.obstacleManager.syncVisibleObstacles(cameraX, cameraY);
+    }
+    this.draw();
+  }
+
+  handlePlayersChanged(players) {
+    this.ui.updateMultiplayerRoster(players, this.multiplayer.active);
+
+    if (this.player) {
+      this.player.setColorIndex(this.multiplayer.localColorIndex);
+    }
+
+    // Keep RemotePlayer metadata synced with latest slot/color/name/status
+    const activeIds = new Set();
+    for (const summary of players) {
+      if (summary.isLocal) continue;
+      activeIds.add(summary.id);
+      let remote = this.remotePlayers.get(summary.id);
+      if (!remote) {
+        remote = new RemotePlayer(summary);
+        this.remotePlayers.set(summary.id, remote);
+      } else {
+        remote.updateSummary(summary);
+      }
+    }
+
+    for (const id of this.remotePlayers.keys()) {
+      if (!activeIds.has(id)) {
+        this.remotePlayers.delete(id);
+        this.terrain?.removeRiderTracks(id);
+      }
+    }
+  }
+
+  handlePlayerJoined(player) {
+    if (!this.remotePlayers.has(player.id)) {
+      this.remotePlayers.set(player.id, new RemotePlayer(player));
+    }
+    this.ui.showMultiplayerToast(`${player.name} joined the slope!`, player.color);
+  }
+
+  handlePlayerLeft(player) {
+    this.remotePlayers.delete(player.id);
+    this.terrain?.removeRiderTracks(player.id);
+    this.ui.showMultiplayerToast(`${player.name} left the slope`, "#64748b");
+  }
+
+  handleRemoteState(summary, state) {
+    let remote = this.remotePlayers.get(summary.id);
+    if (!remote) {
+      remote = new RemotePlayer(summary);
+      this.remotePlayers.set(summary.id, remote);
+    }
+    remote.applyNetworkState(summary, state);
+  }
+
+  handleRemoteCrash(summary, state) {
+    if (!this.player || !this.gameStarted) return;
+    const { cameraX, cameraY } = this.player.getCamera();
+    const sx = state.worldX - cameraX;
+    const sy = state.worldY - cameraY;
+    if (sx >= -60 && sx <= this.viewWidth + 60 && sy >= -60 && sy <= this.viewHeight + 60) {
+      this.particles.emitCrashBurst(sx, sy);
+      this.particles.addFloatingText(sx, sy - 30, `${summary.name} WIPED OUT!`, summary.color);
+    }
+  }
+
+  isTypingInInput() {
+    const el = document.activeElement;
+    if (!el) return false;
+    const tag = el.tagName;
+    return tag === "INPUT" || tag === "TEXTAREA" || el.isContentEditable;
+  }
+
   handleResize() {
     this.viewWidth = window.innerWidth;
     this.viewHeight = window.innerHeight;
@@ -153,28 +323,43 @@ export class Game {
     this.canvas.style.height = `${this.viewHeight}px`;
     this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
 
-    if (!this.terrain) {
-      this.terrain = new Terrain(this.viewWidth, this.viewHeight);
-    } else {
-      this.terrain.handleResize(this.viewWidth, this.viewHeight);
-    }
-
     if (!this.player) {
-      this.player = new Player(this.viewWidth, this.viewHeight);
+      this.player = new Player(
+        this.viewWidth,
+        this.viewHeight,
+        this.multiplayer.localColorIndex
+      );
     } else {
       this.player.handleResize(this.viewWidth, this.viewHeight);
     }
 
+    const { cameraX, cameraY } = this.player.getCamera();
+
+    if (!this.terrain) {
+      this.terrain = new Terrain(this.viewWidth, this.viewHeight);
+      this.terrain.setCamera(cameraX, cameraY);
+    } else {
+      this.terrain.handleResize(this.viewWidth, this.viewHeight);
+      this.terrain.setCamera(cameraX, cameraY);
+    }
+
     if (!this.obstacleManager) {
-      this.obstacleManager = new ObstacleManager(this.viewWidth, this.viewHeight);
+      this.obstacleManager = new ObstacleManager(
+        this.viewWidth,
+        this.viewHeight,
+        this.multiplayer.getMountainSeed()
+      );
     } else {
       this.obstacleManager.handleResize(this.viewWidth, this.viewHeight);
     }
+    this.obstacleManager.syncVisibleObstacles(cameraX, cameraY);
 
     this.draw();
   }
 
   handleKeyDown(e) {
+    if (this.isTypingInInput()) return;
+
     if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A") this.keys.left = true;
     if (e.key === "ArrowRight" || e.key === "d" || e.key === "D") this.keys.right = true;
     if (e.key === "ArrowUp" || e.key === "w" || e.key === "W" || e.key === " ") this.keys.up = true;
@@ -231,6 +416,7 @@ export class Game {
     this.clearTimers();
     this.stopLoop();
     this.wakeLock.disable();
+    this.multiplayer.setLocalStatus("lobby", { score: this.score, distanceMeters: Math.floor(this.distanceTraveled / 18) });
     this.ui.setTiltControlsVisible(false);
     this.ui.hideGameOver();
     this.ui.hideCountdown();
@@ -272,6 +458,11 @@ export class Game {
     this.draw();
     this.syncHUD();
 
+    if (this.multiplayer.active) {
+      this.multiplayer.setLocalStatus("countdown", { score: 0, distanceMeters: 0 });
+      this.multiplayer.announceRunStart(this.multiplayer.round);
+    }
+
     if (this.controlMode === "camera" && this.cameraReady) {
       this.ui.showCountdown("Stand in view of the camera");
       this.ui.updateCountdown(3);
@@ -285,7 +476,11 @@ export class Game {
       this.ui.showWaitingMessage("Tilt left / right to carve • tap Re-center anytime");
       this.startCountdown();
     } else {
-      this.ui.showCountdown("Get ready to drop in!");
+      const prompt =
+        this.multiplayer.active && this.multiplayer.getRemoteCount() > 0
+          ? `Dropping in with ${this.multiplayer.getRemoteCount() + 1} riders!`
+          : "Get ready to drop in!";
+      this.ui.showCountdown(prompt);
       this.ui.updateCountdown(3);
       this.ui.hideWaitingMessage();
       this.startCountdown();
@@ -344,9 +539,30 @@ export class Game {
     this.shakeMagnitude = 0;
     this.sprayAccum = 0;
 
+    // Fresh solo seed per run; shared deterministic room seed in multiplayer
+    const seed = this.multiplayer.active
+      ? this.multiplayer.getMountainSeed()
+      : Math.floor(Math.random() * 1e9);
+
+    const spawn = this.multiplayer.computeSpawnPosition();
+
+    this.player = new Player(
+      this.viewWidth,
+      this.viewHeight,
+      this.multiplayer.localColorIndex
+    );
+    this.player.setWorldPosition(spawn.worldX, spawn.worldY, {
+      spawnShield: spawn.joinedMidRun ? 2.2 : 0,
+    });
+
+    const { cameraX, cameraY } = this.player.getCamera();
+
     this.terrain = new Terrain(this.viewWidth, this.viewHeight);
-    this.player = new Player(this.viewWidth, this.viewHeight);
-    this.obstacleManager = new ObstacleManager(this.viewWidth, this.viewHeight);
+    this.terrain.reset(cameraX, cameraY);
+
+    this.obstacleManager = new ObstacleManager(this.viewWidth, this.viewHeight, seed);
+    this.obstacleManager.syncVisibleObstacles(cameraX, cameraY);
+
     this.particles.reset();
   }
 
@@ -357,6 +573,11 @@ export class Game {
     this.gameStarted = true;
     this.gameOver = false;
     this.ui.hideGameOver();
+
+    if (this.multiplayer.active) {
+      this.multiplayer.setLocalStatus("riding", { score: 0, distanceMeters: 0 });
+      this.broadcastLocalRiderState(true);
+    }
 
     if (this.controlMode === "camera" && this.cameraReady) {
       this.poseController.startTracking();
@@ -373,6 +594,30 @@ export class Game {
     this.gameLoopId = requestAnimationFrame(this.gameLoop);
   }
 
+  broadcastLocalRiderState(force = false) {
+    if (!this.multiplayer.active || !this.player) return;
+    this.multiplayer.broadcastRiderState(
+      {
+        worldX: this.player.worldX,
+        worldY: this.player.worldY,
+        vx: this.player.vx,
+        vy: this.player.vy,
+        boardAngle: this.player.boardAngle,
+        lean: this.player.lean,
+        speedRatio: this.player.speedRatio,
+        carveIntensity: this.player.carveIntensity,
+        isBraking: this.player.isBraking,
+        isTucking: this.player.isTucking,
+        crashed: this.player.crashed,
+        crashTimer: this.player.crashTimer,
+        crashSpin: this.player.crashSpin,
+        score: this.score,
+        distanceMeters: Math.floor(this.distanceTraveled / 18),
+      },
+      force
+    );
+  }
+
   getCombinedInput() {
     const keySteer = (this.keys.right ? 1 : 0) - (this.keys.left ? 1 : 0);
     const poseInput =
@@ -384,7 +629,6 @@ export class Game {
         ? this.tiltController.getLatestInput()
         : null;
 
-    // Keyboard acts as instant override when pressed; otherwise active sensor mode takes control
     const sensorSteer = tiltInput ? tiltInput.steer : poseInput.steer;
     const sensorBrake = tiltInput ? tiltInput.brake : poseInput.brake;
     const sensorTuck = tiltInput ? tiltInput.tuck : false;
@@ -412,17 +656,55 @@ export class Game {
 
     const input = this.getCombinedInput();
 
-    // 1. Update rider physics
+    // 1. Update local rider physics
     this.player.update(input, dt, this.distanceTraveled);
     const { moveX, moveY } = this.player.getMovement();
+    const { cameraX, cameraY } = this.player.getCamera();
 
-    // 2. Update terrain, obstacles, and particles
-    this.terrain.update(moveX, moveY, this.player, dt);
-    this.obstacleManager.update(moveX, moveY);
+    // 2. Update terrain, shared deterministic obstacles, and remote riders
+    this.terrain.update(cameraX, cameraY, moveX, moveY, this.player, dt);
+    this.obstacleManager.syncVisibleObstacles(cameraX, cameraY);
+
+    for (const remote of this.remotePlayers.values()) {
+      if (!remote.isActiveOnMountain()) continue;
+      remote.update(dt);
+
+      // Record carved tracks in the snow for remote teammates
+      if (!remote.crashed) {
+        this.terrain.recordTrackPoint(
+          remote.id,
+          remote.worldX,
+          remote.worldY,
+          remote.boardAngle,
+          remote.carveIntensity,
+          remote.lean,
+          remote.speedRatio
+        );
+
+        // Emit carve powder spray when remote teammate is carving on-screen
+        if (
+          remote.carveIntensity > 0.22 &&
+          remote.speedRatio > 0.1 &&
+          remote.isOnScreen(cameraX, cameraY, this.viewWidth, this.viewHeight, 40)
+        ) {
+          remote.sprayAccum += dt * (14 + remote.carveIntensity * 30);
+          while (remote.sprayAccum >= 1) {
+            remote.sprayAccum -= 1;
+            this.particles.emitCarveSpray(
+              remote.worldX - cameraX,
+              remote.worldY - cameraY + 4,
+              remote.boardAngle,
+              remote.lean,
+              remote.speedRatio,
+              remote.carveIntensity
+            );
+          }
+        }
+      }
+    }
 
     if (!this.gameOver) {
       this.distanceTraveled += moveY;
-      this.obstacleManager.spawn(this.distanceTraveled, moveX, moveY);
 
       // Emit snow spray particles proportional to carving edge bite & speed
       const sprayIntensity = this.player.carveIntensity;
@@ -441,8 +723,9 @@ export class Game {
         }
       }
 
-      // 3. Check collisions & near-miss bonuses
-      const collisionResult = this.obstacleManager.checkCollisions(this.player);
+      // 3. Check collisions & near-miss bonuses (respecting brief mid-run spawn shield)
+      const invulnerable = this.player.spawnShieldTimer > 0;
+      const collisionResult = this.obstacleManager.checkCollisions(this.player, invulnerable);
 
       if (collisionResult.nearMisses.length > 0) {
         for (const obs of collisionResult.nearMisses) {
@@ -467,6 +750,9 @@ export class Game {
       this.score = Math.floor(this.distanceTraveled / 14) + this.bonusScore;
       this.syncHUD(input);
     }
+
+    // Stream local rider kinematics to teammates (~20Hz)
+    this.broadcastLocalRiderState(false);
 
     this.particles.update(moveX, moveY, dt);
 
@@ -515,6 +801,14 @@ export class Game {
     this.player.triggerCrash();
     this.particles.emitCrashBurst(this.player.x, this.player.y);
 
+    if (this.multiplayer.active) {
+      this.multiplayer.setLocalStatus("crashed", {
+        score: this.score,
+        distanceMeters: Math.floor(this.distanceTraveled / 18),
+      });
+      this.broadcastLocalRiderState(true);
+    }
+
     if (!this.prefersReducedMotion) {
       this.shakeTimer = 0.36;
       this.shakeMagnitude = 11;
@@ -545,12 +839,19 @@ export class Game {
 
     // Brief beat so the player sees the snow impact before the modal settles in
     this.crashOverlayTimeout = setTimeout(() => {
+      if (this.multiplayer.active) {
+        this.ui.updateMultiplayerRoster(this.multiplayer.getAllPlayers(), true);
+      }
       this.ui.showGameOver(summary);
     }, 450);
   }
 
   draw() {
+    if (!this.player || !this.terrain || !this.obstacleManager) return;
+
     const ctx = this.ctx;
+    const { cameraX, cameraY } = this.player.getCamera();
+
     ctx.save();
 
     // Optional impact screen shake
@@ -565,18 +866,39 @@ export class Game {
     this.terrain.drawGround(ctx);
 
     // 2. Ground shadows for all obstacles (drawn beneath entities & snow spray)
-    this.obstacleManager.drawShadows(ctx);
+    this.obstacleManager.drawShadows(ctx, cameraX, cameraY);
 
-    // 3. Snow powder spray & close-call popups behind/around board
+    // 3. Snow powder spray & close-call popups behind/around boards
     this.particles.draw(ctx);
 
-    // 4. Depth-sorted trees, boulders, and snowboarder
-    this.obstacleManager.drawDepthSorted(ctx, this.player);
+    // 4. Depth-sorted trees, boulders, local snowboarder, and all visible remote snowboarders
+    const allRiders = [this.player];
+    for (const remote of this.remotePlayers.values()) {
+      if (remote.isActiveOnMountain()) {
+        allRiders.push(remote);
+      }
+    }
+    this.obstacleManager.drawDepthSorted(ctx, cameraX, cameraY, allRiders);
 
     // 5. Atmospheric falling snow, high-speed wind streaks, alpine vignette
     this.terrain.drawAtmosphere(ctx, this.player.speedRatio);
 
     ctx.restore();
+
+    // 6. Off-screen multiplayer edge indicators (colored dots on screen edges, unshaken)
+    if (this.multiplayer.active && this.remotePlayers.size > 0) {
+      for (const remote of this.remotePlayers.values()) {
+        remote.drawOffscreenIndicator(
+          ctx,
+          cameraX,
+          cameraY,
+          this.viewWidth,
+          this.viewHeight,
+          this.player.worldX,
+          this.player.worldY
+        );
+      }
+    }
   }
 
   restart() {

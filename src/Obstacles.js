@@ -1,10 +1,25 @@
-function createBoulderPolygon(radius, seedOffset = 0) {
+// Deterministic cell PRNG (Mulberry32) so every player sharing a room seed
+// sees the exact same trees, boulders, rock clusters, and stumps at identical world coordinates.
+function createCellRng(seed, cx, cy) {
+  let state = (seed ^ Math.imul(cx, 374761393) ^ Math.imul(cy, 668265263)) >>> 0;
+  state = Math.imul(state ^ (state >>> 15), 2246822519) >>> 0;
+  state = Math.imul(state ^ (state >>> 13), 3266489917) >>> 0;
+  state = (state ^ (state >>> 16)) >>> 0;
+  return function next() {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function createBoulderPolygon(radius, rng, seedOffset = 0) {
   const vertices = [];
-  const count = 7 + Math.floor(Math.random() * 3);
+  const count = 7 + Math.floor(rng() * 3);
   for (let i = 0; i < count; i++) {
     const baseAngle = (i / count) * Math.PI * 2 + seedOffset;
-    const jitterAngle = baseAngle + (Math.random() - 0.5) * 0.25;
-    const r = radius * (0.78 + Math.random() * 0.32);
+    const jitterAngle = baseAngle + (rng() - 0.5) * 0.25;
+    const r = radius * (0.78 + rng() * 0.32);
     // Slightly flatten boulders vertically for natural alpine perspective
     vertices.push({
       x: Math.cos(jitterAngle) * r * 1.12,
@@ -15,77 +30,62 @@ function createBoulderPolygon(radius, seedOffset = 0) {
 }
 
 class Obstacle {
-  constructor(x, y, type) {
-    this.x = x;
-    this.y = y; // Ground contact Y (used for depth sorting & collision)
+  constructor(worldX, worldY, type, rng) {
+    this.worldX = worldX;
+    this.worldY = worldY; // Ground contact world Y (used for depth sorting & collision)
     this.type = type;
     this.nearMissAwarded = false;
-    this.swayPhase = Math.random() * Math.PI * 2;
-    this.snowAmount = 0.55 + Math.random() * 0.45;
+    this.swayPhase = rng() * Math.PI * 2;
+    this.snowAmount = 0.55 + rng() * 0.45;
 
     if (type === "pine") {
-      this.scale = 0.82 + Math.random() * 0.52;
+      this.scale = 0.82 + rng() * 0.52;
       this.height = 76 * this.scale;
       this.width = 48 * this.scale;
       this.tiers = 4;
       this.hitRadius = 11 * this.scale;
-      this.foliageHue = Math.random() < 0.5 ? "pine" : "spruce";
+      this.foliageHue = rng() < 0.5 ? "pine" : "spruce";
     } else if (type === "fir") {
-      this.scale = 0.85 + Math.random() * 0.48;
+      this.scale = 0.85 + rng() * 0.48;
       this.height = 66 * this.scale;
       this.width = 56 * this.scale;
       this.tiers = 3;
       this.hitRadius = 13 * this.scale;
       this.foliageHue = "fir";
     } else if (type === "boulder") {
-      this.radius = 18 + Math.random() * 17;
+      this.radius = 18 + rng() * 17;
       this.hitRadius = this.radius * 0.82;
-      this.vertices = createBoulderPolygon(this.radius);
-      this.crackAngle = (Math.random() - 0.5) * 1.2;
-      this.tone = Math.random() < 0.5 ? "granite" : "slate";
+      this.vertices = createBoulderPolygon(this.radius, rng);
+      this.crackAngle = (rng() - 0.5) * 1.2;
+      this.tone = rng() < 0.5 ? "granite" : "slate";
     } else if (type === "rockCluster") {
-      this.radius = 20 + Math.random() * 13;
+      this.radius = 20 + rng() * 13;
       this.hitRadius = this.radius * 0.92;
-      this.vertices = createBoulderPolygon(this.radius);
+      this.vertices = createBoulderPolygon(this.radius, rng);
       this.companionOffset = {
-        x: (Math.random() < 0.5 ? -1 : 1) * (this.radius * 0.85),
-        y: (Math.random() - 0.3) * (this.radius * 0.45),
+        x: (rng() < 0.5 ? -1 : 1) * (this.radius * 0.85),
+        y: (rng() - 0.3) * (this.radius * 0.45),
       };
-      this.companionRadius = this.radius * (0.48 + Math.random() * 0.18);
-      this.companionVertices = createBoulderPolygon(this.companionRadius, 0.7);
+      this.companionRadius = this.radius * (0.48 + rng() * 0.18);
+      this.companionVertices = createBoulderPolygon(this.companionRadius, rng, 0.7);
       this.tone = "granite";
     } else {
       // Snow-covered tree stump / log outcrop
-      this.radius = 14 + Math.random() * 6;
+      this.radius = 14 + rng() * 6;
       this.hitRadius = this.radius * 0.82;
-      this.tilt = (Math.random() - 0.5) * 0.4;
+      this.tilt = (rng() - 0.5) * 0.4;
     }
   }
 
-  update(moveX, moveY) {
-    this.x -= moveX;
-    this.y -= moveY;
-  }
+  drawShadow(ctx, cameraX, cameraY) {
+    const sx = this.worldX - cameraX;
+    const sy = this.worldY - cameraY;
 
-  isOffScreen(canvasWidth, canvasHeight) {
-    const topBuffer = 170;
-    const bottomBuffer = 240;
-    const sideBuffer = 340;
-    return (
-      this.y < -topBuffer ||
-      this.y > canvasHeight + bottomBuffer ||
-      this.x < -sideBuffer ||
-      this.x > canvasWidth + sideBuffer
-    );
-  }
-
-  drawShadow(ctx) {
     ctx.save();
-    ctx.translate(this.x, this.y);
+    ctx.translate(sx, sy);
     ctx.fillStyle = "rgba(104, 144, 180, 0.25)";
 
     if (this.type === "pine" || this.type === "fir") {
-      // Soft elongated alpine pine shadow toward bottom-right
       ctx.beginPath();
       ctx.ellipse(
         this.width * 0.34,
@@ -117,33 +117,35 @@ class Obstacle {
     ctx.restore();
   }
 
-  draw(ctx) {
+  draw(ctx, cameraX, cameraY) {
+    const sx = this.worldX - cameraX;
+    const sy = this.worldY - cameraY;
+
     if (this.type === "pine" || this.type === "fir") {
-      this.drawTree(ctx);
+      this.drawTree(ctx, sx, sy);
     } else if (this.type === "boulder") {
-      this.drawBoulder(ctx, this.x, this.y, this.radius, this.vertices, true);
+      this.drawBoulder(ctx, sx, sy, this.radius, this.vertices, true);
     } else if (this.type === "rockCluster") {
-      // Draw rear/companion rock then main boulder
       this.drawBoulder(
         ctx,
-        this.x + this.companionOffset.x,
-        this.y + this.companionOffset.y,
+        sx + this.companionOffset.x,
+        sy + this.companionOffset.y,
         this.companionRadius,
         this.companionVertices,
         false
       );
-      this.drawBoulder(ctx, this.x, this.y, this.radius, this.vertices, true);
+      this.drawBoulder(ctx, sx, sy, this.radius, this.vertices, true);
     } else {
-      this.drawStump(ctx);
+      this.drawStump(ctx, sx, sy);
     }
   }
 
-  drawTree(ctx) {
+  drawTree(ctx, sx, sy) {
     const t = performance.now() * 0.0014;
     const sway = Math.sin(t + this.swayPhase) * 1.4 * this.scale;
 
     ctx.save();
-    ctx.translate(this.x, this.y);
+    ctx.translate(sx, sy);
 
     // Base snow drift collar around trunk
     ctx.fillStyle = "rgba(255, 255, 255, 0.85)";
@@ -170,18 +172,16 @@ class Obstacle {
     };
     const pal = palettes[this.foliageHue] || palettes.pine;
 
-    // Draw layered foliage tiers from bottom to top
     const tiers = this.tiers;
     const baseTopY = -trunkH * 0.7;
 
     for (let i = 0; i < tiers; i++) {
-      const progress = i / (tiers - 1); // 0 bottom -> 1 top
+      const progress = i / (tiers - 1);
       const tierY = baseTopY - i * (this.height * 0.22);
       const tierH = this.height * (0.42 - progress * 0.1);
       const halfW = this.width * (0.54 - progress * 0.25);
       const tierSway = sway * (0.25 + progress * 0.75);
 
-      // Main bough silhouette with gentle scalloped bottom edge
       ctx.beginPath();
       ctx.moveTo(tierSway, tierY - tierH);
       ctx.quadraticCurveTo(
@@ -190,7 +190,6 @@ class Obstacle {
         tierSway + halfW,
         tierY
       );
-      // Scalloped lower bough edge
       ctx.quadraticCurveTo(tierSway + halfW * 0.5, tierY + 5 * this.scale, tierSway, tierY + 2 * this.scale);
       ctx.quadraticCurveTo(tierSway - halfW * 0.5, tierY + 5 * this.scale, tierSway - halfW, tierY);
       ctx.quadraticCurveTo(
@@ -201,7 +200,6 @@ class Obstacle {
       );
       ctx.closePath();
 
-      // Sunlit left -> shaded right gradient
       const boughGrad = ctx.createLinearGradient(
         tierSway - halfW,
         tierY - tierH,
@@ -264,7 +262,6 @@ class Obstacle {
     ctx.translate(x, y);
 
     if (drawCollar) {
-      // Soft snow drift packed around boulder base
       ctx.fillStyle = "rgba(255, 255, 255, 0.85)";
       ctx.beginPath();
       ctx.ellipse(-2, radius * 0.36, radius * 1.05, radius * 0.42, -0.05, 0, Math.PI * 2);
@@ -287,7 +284,6 @@ class Obstacle {
     const baseMid = isSlate ? "#526275" : "#64748b";
     const baseLit = isSlate ? "#7d8fa3" : "#94a3b8";
 
-    // Main rock body with directional alpine lighting
     traceRock(1, 0, -radius * 0.16);
     const rockGrad = ctx.createLinearGradient(-radius, -radius, radius, radius * 0.8);
     rockGrad.addColorStop(0, baseLit);
@@ -296,12 +292,10 @@ class Obstacle {
     ctx.fillStyle = rockGrad;
     ctx.fill();
 
-    // Faceted rock planes clipped inside silhouette
     ctx.save();
     traceRock(1, 0, -radius * 0.16);
     ctx.clip();
 
-    // Shaded lower-right angular facet
     ctx.fillStyle = "rgba(15, 23, 42, 0.32)";
     ctx.beginPath();
     ctx.moveTo(-radius * 0.2, radius * 0.15);
@@ -311,7 +305,6 @@ class Obstacle {
     ctx.closePath();
     ctx.fill();
 
-    // Sunlit upper-left ridge facet
     ctx.fillStyle = "rgba(226, 232, 240, 0.25)";
     ctx.beginPath();
     ctx.moveTo(-radius * 1.2, -radius * 0.4);
@@ -321,7 +314,6 @@ class Obstacle {
     ctx.closePath();
     ctx.fill();
 
-    // Natural rock fissure crack line
     ctx.strokeStyle = "rgba(15, 23, 42, 0.35)";
     ctx.lineWidth = 1.4;
     ctx.beginPath();
@@ -330,7 +322,6 @@ class Obstacle {
     ctx.lineTo(radius * 0.42, radius * 0.02);
     ctx.stroke();
 
-    // Perched snow cap on upper-left surface of the boulder
     const snowCapGrad = ctx.createLinearGradient(0, -radius, 0, 0);
     snowCapGrad.addColorStop(0, "#ffffff");
     snowCapGrad.addColorStop(1, "#dbeeff");
@@ -341,7 +332,6 @@ class Obstacle {
 
     ctx.restore();
 
-    // Crisp subtle rock rim
     traceRock(1, 0, -radius * 0.16);
     ctx.strokeStyle = "rgba(30, 41, 59, 0.45)";
     ctx.lineWidth = 1.2;
@@ -350,25 +340,22 @@ class Obstacle {
     ctx.restore();
   }
 
-  drawStump(ctx) {
+  drawStump(ctx, sx, sy) {
     ctx.save();
-    ctx.translate(this.x, this.y);
+    ctx.translate(sx, sy);
     ctx.rotate(this.tilt);
 
     const r = this.radius;
-    // Snow collar
     ctx.fillStyle = "rgba(255, 255, 255, 0.85)";
     ctx.beginPath();
     ctx.ellipse(0, 4, r * 1.15, r * 0.55, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Stump bark cylinder
     ctx.fillStyle = "#5c3d2e";
     ctx.beginPath();
     ctx.roundRect(-r * 0.78, -r * 0.6, r * 1.56, r * 0.85, 4);
     ctx.fill();
 
-    // Cut wood top with rings
     ctx.fillStyle = "#d6b08c";
     ctx.beginPath();
     ctx.ellipse(0, -r * 0.55, r * 0.78, r * 0.42, 0, 0, Math.PI * 2);
@@ -381,7 +368,6 @@ class Obstacle {
     ctx.ellipse(0, -r * 0.55, r * 0.4, r * 0.2, 0, 0, Math.PI * 2);
     ctx.stroke();
 
-    // Little snow tuft on left edge of stump
     ctx.fillStyle = "#ffffff";
     ctx.beginPath();
     ctx.ellipse(-r * 0.3, -r * 0.64, r * 0.42, r * 0.2, -0.2, 0, Math.PI * 2);
@@ -391,47 +377,24 @@ class Obstacle {
   }
 }
 
+const CELL_SIZE = 165;
+
 export class ObstacleManager {
-  constructor(canvasWidth, canvasHeight) {
-    this.obstacles = [];
+  constructor(canvasWidth, canvasHeight, seed = Math.floor(Math.random() * 1e9)) {
     this.canvasWidth = canvasWidth;
     this.canvasHeight = canvasHeight;
-    this.spawnDistAccum = 0;
-    this.lateralAccumLeft = 0;
-    this.lateralAccumRight = 0;
-
-    // Seed an inviting initial alpine run ahead of the rider
-    this.seedInitialObstacles();
-  }
-
-  seedInitialObstacles() {
+    this.seed = seed >>> 0;
+    this.cellCache = new Map();
     this.obstacles = [];
-    const centerX = this.canvasWidth * 0.5;
-    // Keep a wide, clear starting chute directly ahead of the rider
-    const safeCorridorHalfWidth = Math.max(155, this.canvasWidth * 0.17);
-    const safeStartY = Math.max(390, this.canvasHeight * 0.54);
-    const count = Math.max(
-      5,
-      Math.min(12, Math.floor((this.canvasWidth * (this.canvasHeight - safeStartY)) / 82000))
-    );
-
-    let attempts = 0;
-    while (this.obstacles.length < count && attempts < count * 8) {
-      attempts++;
-      const x = -120 + Math.random() * (this.canvasWidth + 240);
-      const y = safeStartY + Math.random() * (this.canvasHeight - safeStartY + 120);
-
-      // Never place initial obstacles directly in the rider's starting lane
-      if (Math.abs(x - centerX) < safeCorridorHalfWidth) {
-        continue;
-      }
-
-      this.tryAddObstacle(x, y, 135);
-    }
   }
 
-  pickObstacleType() {
-    const r = Math.random();
+  setSeed(seed) {
+    this.seed = (seed >>> 0) || 1337;
+    this.cellCache.clear();
+    this.obstacles = [];
+  }
+
+  pickObstacleType(r) {
     if (r < 0.42) return "pine";
     if (r < 0.62) return "fir";
     if (r < 0.82) return "boulder";
@@ -439,115 +402,136 @@ export class ObstacleManager {
     return "stump";
   }
 
-  tryAddObstacle(x, y, minSpacing = 96) {
-    for (const existing of this.obstacles) {
-      const dist = Math.hypot(existing.x - x, existing.y - y);
-      if (dist < minSpacing) {
-        return false;
-      }
+  generateCellObstacle(cx, cy) {
+    // Keep the summit above the starting line completely open
+    if (cy < 1) return null;
+
+    const rng = createCellRng(this.seed, cx, cy);
+    const spawnRoll = rng();
+    const jitterX = rng();
+    const jitterY = rng();
+    const typeRoll = rng();
+
+    // Bounded jitter guarantees clean minimum spacing between adjacent cells
+    const worldX = (cx + 0.22 + jitterX * 0.56) * CELL_SIZE;
+    const worldY = (cy + 0.22 + jitterY * 0.56) * CELL_SIZE;
+
+    // Wide, fair starting chute so solo & multiplayer squads drop in cleanly
+    if (worldY < 420 && Math.abs(worldX) < 230) {
+      return null;
     }
-    this.obstacles.push(new Obstacle(x, y, this.pickObstacleType()));
-    return true;
+    if (worldY < 760 && Math.abs(worldX) < 125) {
+      return null;
+    }
+
+    const warmup = Math.min(1, Math.max(0, worldY - 220) / 1800);
+    const difficulty = Math.min(1, Math.max(0, worldY) / 28000);
+    const spawnChance = 0.14 + warmup * 0.14 + difficulty * 0.18;
+
+    if (spawnRoll > spawnChance) {
+      return null;
+    }
+
+    const type = this.pickObstacleType(typeRoll);
+    return new Obstacle(worldX, worldY, type, rng);
   }
 
-  spawn(distanceTraveled, moveX, moveY) {
-    // Gentle warm-up over the opening ~1800px so the run opens cleanly before ramping up
-    const warmup = Math.min(1, distanceTraveled / 1800);
-    const difficulty = Math.min(1, distanceTraveled / 28000);
-    const widthScale = Math.max(0.75, this.canvasWidth / 1200);
-    const baseInterval = 155 - warmup * 58 - difficulty * 46;
-    const spawnInterval = Math.max(46, baseInterval) / widthScale;
+  syncVisibleObstacles(cameraX, cameraY) {
+    const padX = 280;
+    const padTop = 200;
+    const padBottom = 260;
 
-    this.spawnDistAccum += Math.max(0, moveY);
+    const minCx = Math.floor((cameraX - padX) / CELL_SIZE);
+    const maxCx = Math.floor((cameraX + this.canvasWidth + padX) / CELL_SIZE);
+    const minCy = Math.floor((cameraY - padTop) / CELL_SIZE);
+    const maxCy = Math.floor((cameraY + this.canvasHeight + padBottom) / CELL_SIZE);
 
-    const centerX = this.canvasWidth * 0.5;
-    const openingCorridorHalfWidth = distanceTraveled < 500 ? 115 : 0;
-
-    let safetyCap = 0;
-    while (this.spawnDistAccum >= spawnInterval && safetyCap < 6) {
-      this.spawnDistAccum -= spawnInterval;
-      safetyCap++;
-
-      // Spawn across extended width so sharp carves always reveal rich terrain
-      let x = -220 + Math.random() * (this.canvasWidth + 440);
-      if (openingCorridorHalfWidth > 0 && Math.abs(x - centerX) < openingCorridorHalfWidth) {
-        x += (x < centerX ? -1 : 1) * openingCorridorHalfWidth;
-      }
-      const y = this.canvasHeight + 90 + Math.random() * 80;
-      const minSpacing = 132 - warmup * 16 - difficulty * 26;
-      this.tryAddObstacle(x, y, minSpacing);
-    }
-
-    // Side-edge replenishment when carving sharply left or right
-    const sideInterval = 125 - difficulty * 35;
-    if (moveX > 0) {
-      this.lateralAccumRight += moveX;
-      while (this.lateralAccumRight >= sideInterval) {
-        this.lateralAccumRight -= sideInterval;
-        const x = this.canvasWidth + 110 + Math.random() * 140;
-        const y = this.canvasHeight * 0.25 + Math.random() * (this.canvasHeight * 0.85);
-        this.tryAddObstacle(x, y, 100);
-      }
-    } else if (moveX < 0) {
-      this.lateralAccumLeft += -moveX;
-      while (this.lateralAccumLeft >= sideInterval) {
-        this.lateralAccumLeft -= sideInterval;
-        const x = -110 - Math.random() * 140;
-        const y = this.canvasHeight * 0.25 + Math.random() * (this.canvasHeight * 0.85);
-        this.tryAddObstacle(x, y, 100);
+    const visible = [];
+    for (let cy = minCy; cy <= maxCy; cy++) {
+      for (let cx = minCx; cx <= maxCx; cx++) {
+        const key = `${cx},${cy}`;
+        let obs = this.cellCache.get(key);
+        if (obs === undefined) {
+          obs = this.generateCellObstacle(cx, cy);
+          this.cellCache.set(key, obs);
+        }
+        if (obs !== null) {
+          visible.push(obs);
+        }
       }
     }
+
+    // Periodically evict cells far outside the active viewport to keep memory flat
+    if (this.cellCache.size > 420) {
+      for (const key of this.cellCache.keys()) {
+        const comma = key.indexOf(",");
+        const cx = Number(key.slice(0, comma));
+        const cy = Number(key.slice(comma + 1));
+        if (cx < minCx - 2 || cx > maxCx + 2 || cy < minCy - 2 || cy > maxCy + 2) {
+          this.cellCache.delete(key);
+        }
+      }
+    }
+
+    this.obstacles = visible;
   }
 
-  update(moveX, moveY) {
+  drawShadows(ctx, cameraX, cameraY) {
     for (const obs of this.obstacles) {
-      obs.update(moveX, moveY);
+      obs.drawShadow(ctx, cameraX, cameraY);
     }
-    this.obstacles = this.obstacles.filter(
-      (obs) => !obs.isOffScreen(this.canvasWidth, this.canvasHeight)
-    );
   }
 
-  drawShadows(ctx) {
+  /**
+   * Depth-sorts all obstacles and all riders (local + visible remote riders)
+   * by worldY for crisp 2.5D layering.
+   */
+  drawDepthSorted(ctx, cameraX, cameraY, riders) {
+    const drawList = [];
+
     for (const obs of this.obstacles) {
-      obs.drawShadow(ctx);
+      drawList.push({
+        y: obs.worldY,
+        kind: "obstacle",
+        item: obs,
+      });
     }
-  }
 
-  drawDepthSorted(ctx, player) {
-    // Combine obstacles and player for crisp 2.5D depth sorting by ground Y
-    const sorted = this.obstacles.slice().sort((a, b) => a.y - b.y);
-    let playerDrawn = false;
+    for (const rider of riders) {
+      drawList.push({
+        y: rider.worldY,
+        kind: "rider",
+        item: rider,
+      });
+    }
 
-    for (const obs of sorted) {
-      if (!playerDrawn && player.y <= obs.y) {
-        player.draw(ctx);
-        playerDrawn = true;
+    drawList.sort((a, b) => a.y - b.y);
+
+    for (const entry of drawList) {
+      if (entry.kind === "obstacle") {
+        entry.item.draw(ctx, cameraX, cameraY);
+      } else {
+        entry.item.draw(ctx, cameraX, cameraY);
       }
-      obs.draw(ctx);
-    }
-
-    if (!playerDrawn) {
-      player.draw(ctx);
     }
   }
 
-  checkCollisions(player) {
+  checkCollisions(player, invulnerable = false) {
     const nearMisses = [];
 
     for (const obs of this.obstacles) {
-      const dx = player.x - obs.x;
-      const dy = player.y - obs.y;
+      const dx = player.worldX - obs.worldX;
+      const dy = player.worldY - obs.worldY;
       const dist = Math.hypot(dx, dy);
       const hitDist = player.collisionRadius + obs.hitRadius;
 
-      if (dist < hitDist) {
+      if (!invulnerable && dist < hitDist) {
         return { collided: true, obstacle: obs, nearMisses };
       }
 
       // Award "Close Call!" when tightly carving past an obstacle just as it passes the rider
       const nearMissDist = hitDist + 34;
-      if (!obs.nearMissAwarded && dist < nearMissDist && obs.y < player.y + 8) {
+      if (!invulnerable && !obs.nearMissAwarded && dist < nearMissDist && obs.worldY < player.worldY + 8) {
         obs.nearMissAwarded = true;
         nearMisses.push(obs);
       }
