@@ -551,87 +551,100 @@ body {
 }
 
 .mp-name-input {
-  width: 126px;
-  padding: 5px 10px;
-  border-radius: 8px;
+  width: 138px;
+  padding: 6px 10px;
+  border-radius: 9px;
   border: 1px solid #cbd5e1;
   background: #ffffff;
   font-family: inherit;
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 600;
   color: #0f172a;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
-.mp-name-input:focus-visible,
-.mp-code-input:focus-visible {
-  outline: 2.5px solid #0ea5e9;
-  outline-offset: 1px;
+.mp-name-input:focus-visible {
+  outline: none;
   border-color: #0284c7;
+  box-shadow: 0 0 0 3px rgba(14, 165, 233, 0.22);
 }
 
 .mp-setup-view {
   display: flex;
   align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px;
 }
 
 .btn-mp-host {
-  flex: 1 1 150px;
-  padding: 10px 14px;
+  flex: 0 0 auto;
+  padding: 10px 16px;
   border-radius: 10px;
   background: #0f172a;
   color: #ffffff;
   font-size: 13px;
   font-weight: 700;
+  white-space: nowrap;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.14);
 }
 
 .btn-mp-host:hover:not(:disabled) {
   background: #1e293b;
 }
 
-.mp-or {
-  font-size: 12px;
-  font-weight: 600;
-  color: #64748b;
+.mp-join-form {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 11px;
+  border: 1.5px solid #cbd5e1;
+  background: #ffffff;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
-.mp-join-form {
-  flex: 1 1 190px;
-  display: flex;
-  gap: 6px;
+.mp-join-form:focus-within {
+  border-color: #0284c7;
+  box-shadow: 0 0 0 3px rgba(14, 165, 233, 0.22);
 }
 
 .mp-code-input {
-  flex: 1 1 auto;
-  min-width: 0;
-  padding: 9px 11px;
-  border-radius: 10px;
-  border: 1.5px solid #cbd5e1;
-  background: #ffffff;
+  width: 114px;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 700;
   letter-spacing: 0.12em;
   text-transform: uppercase;
+  text-align: center;
   color: #0f172a;
+}
+
+.mp-code-input:focus {
+  outline: none;
 }
 
 .mp-code-input::placeholder {
   font-family: "Rubik", system-ui, sans-serif;
-  letter-spacing: 0.04em;
-  font-size: 12px;
-  font-weight: 600;
+  letter-spacing: 0.02em;
+  font-size: 12.5px;
+  font-weight: 500;
+  text-transform: none;
   color: #94a3b8;
 }
 
 .btn-mp-join {
-  padding: 9px 16px;
-  border-radius: 10px;
+  padding: 7px 14px;
+  border-radius: 8px;
   background: #0284c7;
   color: #ffffff;
   font-size: 13px;
   font-weight: 700;
+  white-space: nowrap;
 }
 
 .btn-mp-join:hover:not(:disabled) {
@@ -1146,5 +1159,22 @@ button:disabled {
 
   .stat-sub {
     font-size: 15px;
+  }
+}
+
+@media (max-width: 480px) {
+  .mp-setup-view {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .mp-join-form {
+    justify-content: space-between;
+  }
+
+  .mp-code-input {
+    flex: 1 1 auto;
+    width: auto;
+    text-align: left;
   }
 }
