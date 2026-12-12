@@ -39,6 +39,8 @@ export class UI {
     this.switchModeButton = document.getElementById("switchModeButton");
 
     // Multiplayer UI elements
+    this.mpDisclosure = document.getElementById("mpDisclosure");
+    this.mpSummaryBadge = document.getElementById("mpSummaryBadge");
     this.playerNameInput = document.getElementById("playerNameInput");
     this.localColorDot = document.getElementById("localColorDot");
     this.mpSetupView = document.getElementById("mpSetupView");
@@ -237,6 +239,20 @@ export class UI {
       this.squadHud.classList.toggle("hidden", !active);
     }
 
+    if (this.mpDisclosure && active) {
+      this.mpDisclosure.open = true;
+    }
+
+    if (this.mpSummaryBadge) {
+      if (active && roomCode) {
+        this.mpSummaryBadge.textContent = `Room ${roomCode}`;
+        this.mpSummaryBadge.classList.add("is-active");
+      } else {
+        this.mpSummaryBadge.textContent = "Invite / Join";
+        this.mpSummaryBadge.classList.remove("is-active");
+      }
+    }
+
     if (active && roomCode) {
       if (this.roomCodeDisplay) this.roomCodeDisplay.textContent = roomCode;
       if (this.hudRoomCode) this.hudRoomCode.textContent = roomCode;
@@ -275,6 +291,13 @@ export class UI {
 
     const total = players.length;
     const remoteRiding = players.filter((p) => !p.isLocal && p.status === "riding");
+
+    if (this.mpSummaryBadge && this.roomCodeDisplay) {
+      const code = this.roomCodeDisplay.textContent || "";
+      this.mpSummaryBadge.textContent =
+        total > 1 ? `${total} riders • ${code}` : `Room ${code}`;
+      this.mpSummaryBadge.classList.add("is-active");
+    }
 
     if (this.mpPresenceDot) {
       this.mpPresenceDot.classList.toggle("joined", total > 1);
