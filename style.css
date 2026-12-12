@@ -535,38 +535,75 @@ body {
   text-align: left;
 }
 
-.mp-panel-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 10px;
-}
-
 .mp-eyebrow {
   font-size: 11px;
   font-weight: 800;
   letter-spacing: 0.1em;
   color: #0369a1;
+  margin-bottom: 10px;
 }
 
-.mp-name-input {
-  width: 138px;
-  padding: 6px 10px;
-  border-radius: 9px;
-  border: 1px solid #cbd5e1;
-  background: #ffffff;
-  font-family: inherit;
+.mp-rider-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid rgba(186, 230, 253, 0.75);
+}
+
+.mp-rider-label {
   font-size: 12.5px;
   font-weight: 600;
-  color: #0f172a;
+  color: #475569;
+  white-space: nowrap;
+}
+
+.mp-name-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border-radius: 10px;
+  border: 1.5px solid #cbd5e1;
+  background: #ffffff;
+  width: 196px;
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
-.mp-name-input:focus-visible {
-  outline: none;
+.mp-name-field:focus-within {
   border-color: #0284c7;
   box-shadow: 0 0 0 3px rgba(14, 165, 233, 0.22);
+}
+
+.mp-local-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: #f97316;
+  flex: none;
+  box-shadow: 0 0 0 2px rgba(249, 115, 22, 0.18);
+}
+
+.mp-name-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 1px 0;
+  border: none;
+  background: transparent;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.mp-name-input:focus {
+  outline: none;
+}
+
+.mp-name-input::placeholder {
+  font-weight: 500;
+  color: #94a3b8;
 }
 
 .mp-setup-view {
@@ -1163,6 +1200,11 @@ button:disabled {
 }
 
 @media (max-width: 480px) {
+  .mp-name-field {
+    flex: 1 1 auto;
+    width: auto;
+  }
+
   .mp-setup-view {
     flex-direction: column;
     align-items: stretch;

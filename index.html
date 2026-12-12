@@ -146,10 +146,12 @@
 
           <!-- Multiplayer Squad Panel -->
           <section class="mp-panel" aria-label="Multiplayer lobby">
-            <div class="mp-panel-header">
-              <span class="mp-eyebrow">MULTIPLAYER SQUAD</span>
+            <div class="mp-eyebrow">MULTIPLAYER SQUAD</div>
+
+            <div class="mp-rider-row">
+              <label for="playerNameInput" class="mp-rider-label">Rider name</label>
               <div class="mp-name-field">
-                <label for="playerNameInput" class="sr-only">Rider name</label>
+                <span id="localColorDot" class="mp-local-dot" aria-hidden="true"></span>
                 <input
                   id="playerNameInput"
                   type="text"

@@ -40,6 +40,7 @@ export class UI {
 
     // Multiplayer UI elements
     this.playerNameInput = document.getElementById("playerNameInput");
+    this.localColorDot = document.getElementById("localColorDot");
     this.mpSetupView = document.getElementById("mpSetupView");
     this.mpRoomView = document.getElementById("mpRoomView");
     this.mpErrorText = document.getElementById("mpErrorText");
@@ -258,6 +259,13 @@ export class UI {
   }
 
   updateMultiplayerRoster(players, active) {
+    const localPlayer = players.find((p) => p.isLocal);
+    if (this.localColorDot) {
+      const dotColor = active && localPlayer ? localPlayer.color : "#f97316";
+      this.localColorDot.style.backgroundColor = dotColor;
+      this.localColorDot.style.boxShadow = `0 0 0 2px ${dotColor}33`;
+    }
+
     if (!active) {
       if (this.lobbyRoster) this.lobbyRoster.replaceChildren();
       if (this.hudSquadDots) this.hudSquadDots.replaceChildren();
