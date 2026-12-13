@@ -23,13 +23,12 @@ export class FirstPersonRenderer {
 
   /**
    * Computes the current camera basis from the local rider's world pose,
-   * including full 360° mid-air spin yaw, carving bank roll, and jump elevation.
+   * keeping the gaze comfortably downhill during jumps while carving banks the horizon.
    */
   buildCamera(player, viewWidth, viewHeight) {
     const baseYaw = player.boardAngle * 0.42;
-    const spinYaw = player.isAirborne ? -player.spinAngle : 0;
     const crashYaw = player.crashed ? player.crashSpin * 0.45 : 0;
-    const yaw = baseYaw + spinYaw + crashYaw;
+    const yaw = baseYaw + crashYaw;
 
     const targetRoll = player.crashed
       ? Math.sin(player.crashSpin) * 0.35
@@ -876,8 +875,10 @@ export class FirstPersonRenderer {
   }
 
   /**
-   * Renders the front nose of the player's snowboard in the bottom foreground
-   * so you feel like you're standing right on the board looking down the mountain!
+   * Renders the player's snowboard in the bottom foreground.
+   * On snow: shows the front nose & binding reacting to carves/braking/tucking.
+   * Airborne: lifts the full board into view and spins it 360°/720° beneath you
+   * while the camera stays steadily pointed downhill!
    */
   drawBoardNose(ctx, player, viewWidth, viewHeight) {
     if (player.crashed) return;
@@ -885,10 +886,97 @@ export class FirstPersonRenderer {
     const pal = player.palette || getPlayerPalette(0);
     const scale = Math.max(0.75, Math.min(1.2, viewWidth / 900));
 
-    // Board pivots into carves, turns sideways when edge-braking, and lifts smoothly when airborne!
+    // Airborne spinning board beneath a steady downhill camera
+    if (player.isAirborne && (player.airHeight || 0) > 6) {
+      const airLift = Math.min(72, (player.airHeight || 0) * 0.55);
+      const anchorX = viewWidth * 0.5 + player.lean * 28 * scale;
+      const anchorY = viewHeight - 58 * scale - airLift * 0.65;
+      const spinRot = player.boardAngle * 0.35 - (player.spinAngle || 0);
+
+      ctx.save();
+      ctx.translate(anchorX, anchorY);
+      ctx.scale(scale * 0.85, scale * 0.62); // Slight perspective foreshortening looking down at board
+      ctx.rotate(spinRot);
+
+      const hw = 38;
+      const hh = 112;
+      const waist = hw * 0.84;
+
+      const traceFullBoard = () => {
+        ctx.beginPath();
+        ctx.moveTo(0, -hh);
+        ctx.bezierCurveTo(hw * 1.06, -hh, hw * 1.04, -hh * 0.6, waist, 0);
+        ctx.bezierCurveTo(hw * 1.04, hh * 0.6, hw * 1.06, hh, 0, hh);
+        ctx.bezierCurveTo(-hw * 1.06, hh, -hw * 1.04, hh * 0.6, -waist, 0);
+        ctx.bezierCurveTo(-hw * 1.04, -hh * 0.6, -hw * 1.06, -hh, 0, -hh);
+        ctx.closePath();
+      };
+
+      // Deck gradient (nose points toward -Y / downhill on screen)
+      traceFullBoard();
+      const deckGrad = ctx.createLinearGradient(0, hh, 0, -hh);
+      deckGrad.addColorStop(0, pal.boardTop);
+      deckGrad.addColorStop(0.32, pal.boardMid1);
+      deckGrad.addColorStop(0.7, pal.boardMid2);
+      deckGrad.addColorStop(1, pal.boardTip);
+      ctx.fillStyle = deckGrad;
+      ctx.fill();
+
+      ctx.save();
+      traceFullBoard();
+      ctx.clip();
+
+      ctx.fillStyle = pal.boardChevron;
+      ctx.beginPath();
+      ctx.moveTo(-hw - 4, -hh * 0.34);
+      ctx.lineTo(0, -hh * 0.62);
+      ctx.lineTo(hw + 4, -hh * 0.34);
+      ctx.lineTo(hw + 4, -hh * 0.48);
+      ctx.lineTo(0, -hh * 0.76);
+      ctx.lineTo(-hw - 4, -hh * 0.48);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = "rgba(255, 255, 255, 0.22)";
+      ctx.beginPath();
+      ctx.moveTo(-hw, hh);
+      ctx.lineTo(-hw * 0.12, hh);
+      ctx.lineTo(0, -hh);
+      ctx.lineTo(-hw, -hh);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+
+      traceFullBoard();
+      ctx.strokeStyle = "#f1f5f9";
+      ctx.lineWidth = 3;
+      ctx.stroke();
+
+      // Both bindings visible while spinning mid-air
+      for (const [by, ang] of [
+        [-hh * 0.32, 0.24],
+        [hh * 0.32, -0.14],
+      ]) {
+        ctx.save();
+        ctx.translate(0, by);
+        ctx.rotate(ang);
+        ctx.fillStyle = "#1e293b";
+        ctx.strokeStyle = "#64748b";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(-28, -12, 56, 24, 7);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      ctx.restore();
+      return;
+    }
+
+    // Grounded: board nose pivots into carves, turns sideways when edge-braking, and dips when tucking
     const brakeTwist = player.isBraking ? 0.55 : 0;
     const noseAngle = player.boardAngle * 0.38 + player.lean * 0.18 + brakeTwist;
-    const airLift = Math.min(48, (player.airHeight || 0) * 0.38);
     const tuckDrop = player.isTucking ? 16 : 0;
     const bounceDrop =
       player.landingBounceTimer > 0
@@ -896,7 +984,7 @@ export class FirstPersonRenderer {
         : 0;
 
     const anchorX = viewWidth * 0.5 + player.lean * 38 * scale;
-    const anchorY = viewHeight + 28 * scale - airLift + tuckDrop + bounceDrop;
+    const anchorY = viewHeight + 28 * scale + tuckDrop + bounceDrop;
 
     ctx.save();
     ctx.translate(anchorX, anchorY);
