@@ -28,6 +28,8 @@ export class RemotePlayer {
     this.crashed = false;
     this.crashTimer = 0;
     this.crashSpin = 0;
+    this.airHeight = 0;
+    this.spinAngle = 0;
 
     // Target snapshot for smooth extrapolation + exponential smoothing
     this.targetWorldX = 0;
@@ -37,6 +39,8 @@ export class RemotePlayer {
     this.targetSpeedRatio = 0.2;
     this.targetCarveIntensity = 0;
     this.targetCrashSpin = 0;
+    this.targetAirHeight = 0;
+    this.targetSpinAngle = 0;
     this.lastSnapshotAt = 0;
 
     this.sprayAccum = 0;
@@ -78,6 +82,8 @@ export class RemotePlayer {
     this.crashed = Boolean(state.crashed);
     this.crashTimer = state.crashTimer || 0;
     this.targetCrashSpin = state.crashSpin || 0;
+    this.targetAirHeight = Math.max(0, state.airHeight || 0);
+    this.targetSpinAngle = state.spinAngle || 0;
     this.lastSnapshotAt = performance.now();
 
     // Snap immediately on first packet or respawn teleport
@@ -89,6 +95,8 @@ export class RemotePlayer {
       this.speedRatio = this.targetSpeedRatio;
       this.carveIntensity = this.targetCarveIntensity;
       this.crashSpin = this.targetCrashSpin;
+      this.airHeight = this.targetAirHeight;
+      this.spinAngle = this.targetSpinAngle;
       this.hasPosition = true;
       this.resetScarf();
     }
@@ -127,6 +135,8 @@ export class RemotePlayer {
     this.speedRatio += (this.targetSpeedRatio - this.speedRatio) * animBlend;
     this.carveIntensity += (this.targetCarveIntensity - this.carveIntensity) * animBlend;
     this.crashSpin += (this.targetCrashSpin - this.crashSpin) * animBlend;
+    this.airHeight += (this.targetAirHeight - this.airHeight) * animBlend;
+    this.spinAngle += (this.targetSpinAngle - this.spinAngle) * animBlend;
 
     this.updateScarf(dt);
   }
@@ -139,7 +149,7 @@ export class RemotePlayer {
 
     const leanShiftX = this.lean * 4;
     this.scarfNodes[0].x = this.worldX + leanShiftX;
-    this.scarfNodes[0].y = this.worldY - 4;
+    this.scarfNodes[0].y = this.worldY - this.airHeight * 0.72 - 4;
 
     const t = performance.now() * 0.012 + this.colorIndex * 1.7;
     const segLen = 5.5;
@@ -194,12 +204,14 @@ export class RemotePlayer {
       isTucking: this.isTucking,
       crashed: this.crashed,
       crashSpin: this.crashSpin,
+      airHeight: this.airHeight,
+      spinAngle: this.spinAngle,
       scarfNodes: screenScarf,
       palette: this.palette,
     });
 
-    // Crisp floating name pill above the remote rider
-    this.drawNameTag(ctx, sx, sy - 38);
+    // Crisp floating name pill above the remote rider (lifts with jump height)
+    this.drawNameTag(ctx, sx, sy - this.airHeight * 0.72 - 38);
   }
 
   drawNameTag(ctx, x, y) {

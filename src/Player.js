@@ -16,30 +16,62 @@ export function drawSnowboarder(
     isTucking = false,
     crashed = false,
     crashSpin = 0,
+    airHeight = 0,
+    spinAngle = 0,
+    landingBounceTimer = 0,
     scarfNodes = [],
     palette = getPlayerPalette(0),
     spawnShieldTimer = 0,
   }
 ) {
-  // Draw trailing scarf behind rider first when riding upright
+  const visualHeight = Math.max(0, airHeight || 0);
+  const drawY = y - visualHeight * 0.72;
+  const airScale = 1 + Math.min(0.45, visualHeight * 0.0032);
+  const bounceSquash =
+    landingBounceTimer > 0
+      ? 1 - Math.sin((landingBounceTimer / 0.22) * Math.PI) * 0.12
+      : 1;
+
+  // Canvas rotation: positive boardAngle (+X right) rotates counter-clockwise (-boardAngle)
+  // because nose is drawn pointing toward +Y (downhill)
+  const renderAngle = -boardAngle + (spinAngle || 0) + (crashed ? crashSpin : 0);
+
+  // 1. Directional ground shadow pinned on the snow at (x, y) — separates and softens as rider gains air!
+  ctx.save();
+  const shadowShiftX = 7 + lean * 3 + visualHeight * 0.26;
+  const shadowShiftY = 9 + visualHeight * 0.2;
+  const shadowScale = 1 + Math.min(0.35, visualHeight * 0.0022);
+  const shadowAlpha = Math.max(0.08, 0.28 / (1 + visualHeight * 0.012));
+  ctx.translate(x + shadowShiftX, y + shadowShiftY);
+  ctx.rotate(renderAngle);
+  ctx.fillStyle = `rgba(96, 134, 170, ${shadowAlpha.toFixed(3)})`;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, width * 0.62 * shadowScale, height * 0.52 * shadowScale, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // Draw trailing scarf behind rider when riding upright (lifted with rider in mid-air)
   if (!crashed && scarfNodes.length >= 2) {
     ctx.save();
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
 
-    // Scarf shadow
-    ctx.strokeStyle = "rgba(105, 145, 182, 0.22)";
+    // Scarf shadow on the snow below
+    const scarfShadowOffsetX = 5 + visualHeight * 0.22;
+    const scarfShadowOffsetY = 7 + visualHeight * 0.72;
+    const scarfShadowAlpha = Math.max(0.06, 0.22 / (1 + visualHeight * 0.012));
+    ctx.strokeStyle = `rgba(105, 145, 182, ${scarfShadowAlpha.toFixed(3)})`;
     ctx.lineWidth = 6.5;
     ctx.beginPath();
-    ctx.moveTo(scarfNodes[0].x + 5, scarfNodes[0].y + 7);
+    ctx.moveTo(scarfNodes[0].x + scarfShadowOffsetX, scarfNodes[0].y + scarfShadowOffsetY);
     for (let i = 1; i < scarfNodes.length; i++) {
-      ctx.lineTo(scarfNodes[i].x + 5, scarfNodes[i].y + 7);
+      ctx.lineTo(scarfNodes[i].x + scarfShadowOffsetX, scarfNodes[i].y + scarfShadowOffsetY);
     }
     ctx.stroke();
 
     // Main vibrant scarf ribbon
     ctx.strokeStyle = palette.scarf;
-    ctx.lineWidth = 5.5;
+    ctx.lineWidth = 5.5 * (1 + Math.min(0.2, visualHeight * 0.0014));
     ctx.beginPath();
     ctx.moveTo(scarfNodes[0].x, scarfNodes[0].y);
     for (let i = 1; i < scarfNodes.length; i++) {
@@ -62,7 +94,8 @@ export function drawSnowboarder(
   }
 
   ctx.save();
-  ctx.translate(x, y);
+  ctx.translate(x, drawY);
+  ctx.scale(airScale * (2 - bounceSquash), airScale * bounceSquash);
 
   // Brief translucent shimmer while spawn protection is active (mid-run drop-in)
   if (spawnShieldTimer > 0) {
@@ -78,21 +111,7 @@ export function drawSnowboarder(
     ctx.globalAlpha = 0.72 + 0.28 * pulse;
   }
 
-  // Canvas rotation: positive boardAngle (+X right) rotates counter-clockwise (-boardAngle)
-  // because nose is drawn pointing toward +Y (downhill)
-  const renderAngle = -boardAngle + (crashed ? crashSpin : 0);
-
-  // 1. Directional snow shadow cast to bottom-right
-  ctx.save();
-  ctx.translate(7 + lean * 3, 9);
-  ctx.rotate(renderAngle);
-  ctx.fillStyle = "rgba(96, 134, 170, 0.28)";
-  ctx.beginPath();
-  ctx.ellipse(0, 0, width * 0.62, height * 0.52, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
-
-  // 2. Rotate into board frame
+  // 2. Rotate into board frame (including mid-air spin)
   ctx.rotate(renderAngle);
 
   // Subtle edge-tilt foreshortening when carving hard
@@ -337,6 +356,18 @@ export class Player {
     this.crashTimer = 0;
     this.crashSpin = 0;
 
+    // 2.5D Jump & mid-air spin trick state
+    this.airHeight = 0;
+    this.vz = 0;
+    this.isAirborne = false;
+    this.airTime = 0;
+    this.peakAirHeight = 0;
+    this.spinAngle = 0;
+    this.spinVelocity = 0;
+    this.cumulativeSpinRad = 0;
+    this.landingBounceTimer = 0;
+    this.jumpGravity = 640;
+
     // Frame movement delta (world pixels moved this frame)
     this.lastMoveX = 0;
     this.lastMoveY = 0;
@@ -388,12 +419,17 @@ export class Player {
     if (this.spawnShieldTimer > 0) {
       this.spawnShieldTimer = Math.max(0, this.spawnShieldTimer - dt);
     }
+    if (this.landingBounceTimer > 0) {
+      this.landingBounceTimer = Math.max(0, this.landingBounceTimer - dt);
+    }
 
-    this.isBraking = braking;
-    this.isTucking = tucking && !braking && Math.abs(this.boardAngle) < 0.55;
+    this.isBraking = braking && !this.isAirborne;
+    this.isTucking = tucking && !braking && (this.isAirborne || Math.abs(this.boardAngle) < 0.55);
 
     if (this.crashed) {
       this.crashTimer += dt;
+      this.airHeight = Math.max(0, this.airHeight - 240 * dt);
+      this.isAirborne = this.airHeight > 0;
       this.vx *= Math.exp(-5.5 * dt);
       this.vy *= Math.exp(-5.5 * dt);
       this.crashSpin += dt * 7 * Math.exp(-this.crashTimer * 2.4);
@@ -404,7 +440,77 @@ export class Player {
       this.speed = Math.hypot(this.vx, this.vy);
       this.speedRatio = Math.min(1, this.speed / this.peakMaxSpeed);
       this.updateScarf(dt);
-      return;
+      return null;
+    }
+
+    // Airborne trajectory & carve-to-spin physics
+    if (this.isAirborne) {
+      this.airTime += dt;
+      this.vz -= this.jumpGravity * dt;
+      this.airHeight += this.vz * dt;
+      if (this.airHeight > this.peakAirHeight) {
+        this.peakAirHeight = this.airHeight;
+      }
+
+      // Carve left/right while airborne to spin smoothly for 180° / 360° / 720°+ tricks
+      if (Math.abs(steer) > 0.08) {
+        const targetSpinVel = -steer * 10.2;
+        this.spinVelocity += (targetSpinVel - this.spinVelocity) * Math.min(1, dt * 9.5);
+      } else {
+        // When neutral, damp spin and gently auto-square board toward nearest clean landing alignment
+        this.spinVelocity *= Math.exp(-6.5 * dt);
+        const nearestClean = Math.round(this.spinAngle / Math.PI) * Math.PI;
+        this.spinAngle += (nearestClean - this.spinAngle) * Math.min(1, dt * 6);
+      }
+
+      const deltaSpin = this.spinVelocity * dt;
+      this.spinAngle += deltaSpin;
+      this.cumulativeSpinRad += Math.abs(deltaSpin);
+
+      // Gentle mid-air lateral drift control so players can line up clean landings
+      this.vx += steer * 95 * dt;
+      this.vx *= Math.exp(-0.22 * dt);
+      this.vy = Math.max(150, this.vy * Math.exp(-0.08 * dt));
+
+      this.speed = Math.hypot(this.vx, this.vy);
+      this.speedRatio = Math.max(0, Math.min(1, (this.speed - 120) / (this.peakMaxSpeed - 120)));
+      this.carveIntensity = 0;
+      this.lean += (steer * 0.45 - this.lean) * Math.min(1, dt * 8);
+
+      const targetOffsetX = Math.max(-75, Math.min(75, (this.vx / 480) * 58));
+      const targetOffsetY = (this.speedRatio - 0.35) * 26;
+      this.screenOffsetX += (targetOffsetX - this.screenOffsetX) * Math.min(1, dt * 4.2);
+      this.screenOffsetY += (targetOffsetY - this.screenOffsetY) * Math.min(1, dt * 3.5);
+      this.x = this.baseX + this.screenOffsetX;
+      this.y = this.baseY + this.screenOffsetY;
+
+      this.lastMoveX = this.vx * dt;
+      this.lastMoveY = this.vy * dt;
+      this.worldX += this.lastMoveX;
+      this.worldY += this.lastMoveY;
+
+      let landingEvent = null;
+      if (this.airHeight <= 0) {
+        // Forgiving, auto-aligned touchdown!
+        const halfSpins = Math.floor((this.cumulativeSpinRad + 0.58) / Math.PI);
+        landingEvent = {
+          airTime: this.airTime,
+          peakHeight: this.peakAirHeight,
+          spinDegrees: halfSpins * 180,
+        };
+        this.airHeight = 0;
+        this.vz = 0;
+        this.isAirborne = false;
+        this.airTime = 0;
+        this.peakAirHeight = 0;
+        this.spinAngle = 0;
+        this.spinVelocity = 0;
+        this.cumulativeSpinRad = 0;
+        this.landingBounceTimer = 0.22;
+      }
+
+      this.updateScarf(dt);
+      return landingEvent;
     }
 
     // 1. Progressive slope speed cap based on mountain progression
@@ -508,14 +614,38 @@ export class Player {
 
     // 7. Update flowing scarf physics
     this.updateScarf(dt);
+    return null;
+  }
+
+  triggerJump(power = 1.0) {
+    if (this.isAirborne || this.crashed) return;
+    // Speed determines jump height; tucking into a kicker launches huge air!
+    this.isAirborne = true;
+    this.airHeight = 2;
+    this.vz = (280 + this.speedRatio * 195) * power;
+    this.airTime = 0;
+    this.peakAirHeight = 2;
+    this.spinAngle = 0;
+    this.spinVelocity = 0;
+    this.cumulativeSpinRad = 0;
+
+    // Slight crisp launch pop off the snow lip
+    this.vx *= 1.05;
+    this.vy = Math.min(this.peakMaxSpeed * 1.15, Math.max(220, this.vy * 1.08));
+  }
+
+  getCurrentSpinDegrees() {
+    if (!this.isAirborne) return 0;
+    return Math.floor((this.cumulativeSpinRad + 0.35) / Math.PI) * 180;
   }
 
   updateScarf(dt) {
     if (!this.scarfNodes.length) return;
 
     const leanShiftX = this.lean * 4;
+    const drawY = this.y - this.airHeight * 0.72;
     this.scarfNodes[0].x = this.x + leanShiftX;
-    this.scarfNodes[0].y = this.y - 4;
+    this.scarfNodes[0].y = drawY - 4;
 
     const t = performance.now() * 0.012;
     const segLen = 5.5;
@@ -571,6 +701,9 @@ export class Player {
       isTucking: this.isTucking,
       crashed: this.crashed,
       crashSpin: this.crashSpin,
+      airHeight: this.airHeight,
+      spinAngle: this.spinAngle,
+      landingBounceTimer: this.landingBounceTimer,
       scarfNodes: this.scarfNodes,
       palette: this.palette,
       spawnShieldTimer: this.spawnShieldTimer,

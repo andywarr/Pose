@@ -432,6 +432,8 @@ export class MultiplayerManager {
       cr: state.crashed ? 1 : 0,
       ct: Math.round((state.crashTimer || 0) * 100) / 100,
       cs: Math.round((state.crashSpin || 0) * 100) / 100,
+      z: Math.round((state.airHeight || 0) * 10) / 10,
+      sp: Math.round((state.spinAngle || 0) * 1000) / 1000,
       sc: this.localScore,
       dm: this.localDistanceMeters,
     });
@@ -548,6 +550,8 @@ export class MultiplayerManager {
         crashed: Boolean(msg.cr),
         crashTimer: Number(msg.ct) || 0,
         crashSpin: Number(msg.cs) || 0,
+        airHeight: Number(msg.z) || 0,
+        spinAngle: Number(msg.sp) || 0,
         receivedAt: performance.now(),
       };
 

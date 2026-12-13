@@ -59,6 +59,13 @@ export class Terrain {
     this.worldY = cameraY;
   }
 
+  breakRiderTrack(riderId) {
+    const record = this.riderTracks.get(riderId);
+    if (record) {
+      record.breakNext = true;
+    }
+  }
+
   recordTrackPoint(riderId, worldX, worldY, boardAngle, edgeIntensity, lean, speedRatio) {
     let record = this.riderTracks.get(riderId);
     if (!record) {
@@ -66,6 +73,7 @@ export class Terrain {
         points: [],
         lastX: worldX,
         lastY: worldY,
+        breakNext: false,
       };
       this.riderTracks.set(riderId, record);
       return;
@@ -75,8 +83,9 @@ export class Terrain {
     const dy = worldY - record.lastY;
     const dist = Math.hypot(dx, dy);
 
-    // If a rider respawned far away, start a fresh continuous ribbon without connecting across the mountain
-    if (dist > 140) {
+    // If a rider jumped or respawned far away, start a fresh continuous ribbon without connecting across air
+    if (record.breakNext || dist > 140) {
+      record.breakNext = false;
       record.lastX = worldX;
       record.lastY = worldY;
       record.points.push({
@@ -120,20 +129,24 @@ export class Terrain {
     this.worldX = cameraX;
     this.worldY = cameraY;
 
-    // Record local rider carved track point in world coordinates
-    const edgeIntensity = Math.min(
-      1,
-      Math.abs(player.carveIntensity) + Math.abs(player.slipAngle) * 1.6
-    );
-    this.recordTrackPoint(
-      "local",
-      player.worldX,
-      player.worldY,
-      player.boardAngle,
-      edgeIntensity,
-      player.lean,
-      player.speedRatio
-    );
+    // Record local rider carved track point only while on the snow (pause cleanly while airborne)
+    if (player.isAirborne || (player.airHeight || 0) > 3) {
+      this.breakRiderTrack("local");
+    } else {
+      const edgeIntensity = Math.min(
+        1,
+        Math.abs(player.carveIntensity) + Math.abs(player.slipAngle) * 1.6
+      );
+      this.recordTrackPoint(
+        "local",
+        player.worldX,
+        player.worldY,
+        player.boardAngle,
+        edgeIntensity,
+        player.lean,
+        player.speedRatio
+      );
+    }
 
     // Update ambient snowflakes with parallax response to movement
     const t = performance.now() * 0.001;

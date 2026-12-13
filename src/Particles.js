@@ -53,6 +53,53 @@ export class ParticleSystem {
     }
   }
 
+  emitJumpTakeoff(x, y) {
+    for (let i = 0; i < 16; i++) {
+      if (this.particles.length >= this.maxParticles) {
+        this.particles.shift();
+      }
+      const spread = (Math.random() - 0.5) * 1.4;
+      const spd = 55 + Math.random() * 115;
+      const isMist = i % 2 === 0;
+      this.particles.push({
+        x: x + (Math.random() - 0.5) * 24,
+        y: y + 6 + (Math.random() - 0.5) * 8,
+        vx: Math.sin(spread) * spd,
+        vy: -Math.cos(spread) * spd * 0.55 - 25,
+        size: isMist ? 5 + Math.random() * 6 : 2.2 + Math.random() * 3.2,
+        growth: isMist ? 16 : 2,
+        life: 0,
+        maxLife: 0.34 + Math.random() * 0.22,
+        color: isMist ? "rgba(255, 255, 255," : "rgba(186, 224, 250,",
+        alpha: isMist ? 0.85 : 0.9,
+      });
+    }
+  }
+
+  emitLandingBurst(x, y, intensity = 1) {
+    const count = Math.min(34, Math.round(18 + intensity * 12));
+    for (let i = 0; i < count; i++) {
+      if (this.particles.length >= this.maxParticles) {
+        this.particles.shift();
+      }
+      const ang = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.25;
+      const spd = (55 + Math.random() * 115) * (0.85 + intensity * 0.25);
+      const isCloud = i % 2 === 0;
+      this.particles.push({
+        x: x + Math.cos(ang) * 8,
+        y: y + Math.sin(ang) * 5,
+        vx: Math.cos(ang) * spd * 1.15,
+        vy: Math.sin(ang) * spd * 0.65,
+        size: isCloud ? 6.5 + Math.random() * 8 : 2.4 + Math.random() * 3.4,
+        growth: isCloud ? 22 : 1.5,
+        life: 0,
+        maxLife: isCloud ? 0.45 + Math.random() * 0.25 : 0.32 + Math.random() * 0.2,
+        color: isCloud ? "rgba(255, 255, 255," : "rgba(176, 214, 244,",
+        alpha: isCloud ? 0.8 : 0.9,
+      });
+    }
+  }
+
   emitCrashBurst(x, y) {
     for (let i = 0; i < 42; i++) {
       const ang = Math.random() * Math.PI * 2;

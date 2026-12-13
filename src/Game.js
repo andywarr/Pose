@@ -611,6 +611,8 @@ export class Game {
         crashed: this.player.crashed,
         crashTimer: this.player.crashTimer,
         crashSpin: this.player.crashSpin,
+        airHeight: this.player.airHeight,
+        spinAngle: this.player.spinAngle,
         score: this.score,
         distanceMeters: Math.floor(this.distanceTraveled / 18),
       },
@@ -641,6 +643,11 @@ export class Game {
   }
 
   getControlLabel(input) {
+    if (this.player?.isAirborne) {
+      const spinDeg = this.player.getCurrentSpinDegrees();
+      if (spinDeg >= 180) return `AIRBORNE • ${spinDeg}°`;
+      return "BIG AIR!";
+    }
     if (input.brake) return "EDGE BRAKE";
     if (input.tuck) return "SPEED TUCK";
     if (input.steer < -0.15) return "◄ CARVE LEFT";
@@ -657,11 +664,11 @@ export class Game {
     const input = this.getCombinedInput();
 
     // 1. Update local rider physics
-    this.player.update(input, dt, this.distanceTraveled);
+    const landingEvent = this.player.update(input, dt, this.distanceTraveled);
     const { moveX, moveY } = this.player.getMovement();
     const { cameraX, cameraY } = this.player.getCamera();
 
-    // 2. Update terrain, shared deterministic obstacles, and remote riders
+    // 2. Update terrain, shared deterministic obstacles & ramps, and remote riders
     this.terrain.update(cameraX, cameraY, moveX, moveY, this.player, dt);
     this.obstacleManager.syncVisibleObstacles(cameraX, cameraY);
 
@@ -669,35 +676,39 @@ export class Game {
       if (!remote.isActiveOnMountain()) continue;
       remote.update(dt);
 
-      // Record carved tracks in the snow for remote teammates
+      // Record carved tracks in the snow for grounded remote teammates (pause cleanly while airborne)
       if (!remote.crashed) {
-        this.terrain.recordTrackPoint(
-          remote.id,
-          remote.worldX,
-          remote.worldY,
-          remote.boardAngle,
-          remote.carveIntensity,
-          remote.lean,
-          remote.speedRatio
-        );
+        if ((remote.airHeight || 0) > 4) {
+          this.terrain.breakRiderTrack(remote.id);
+        } else {
+          this.terrain.recordTrackPoint(
+            remote.id,
+            remote.worldX,
+            remote.worldY,
+            remote.boardAngle,
+            remote.carveIntensity,
+            remote.lean,
+            remote.speedRatio
+          );
 
-        // Emit carve powder spray when remote teammate is carving on-screen
-        if (
-          remote.carveIntensity > 0.22 &&
-          remote.speedRatio > 0.1 &&
-          remote.isOnScreen(cameraX, cameraY, this.viewWidth, this.viewHeight, 40)
-        ) {
-          remote.sprayAccum += dt * (14 + remote.carveIntensity * 30);
-          while (remote.sprayAccum >= 1) {
-            remote.sprayAccum -= 1;
-            this.particles.emitCarveSpray(
-              remote.worldX - cameraX,
-              remote.worldY - cameraY + 4,
-              remote.boardAngle,
-              remote.lean,
-              remote.speedRatio,
-              remote.carveIntensity
-            );
+          // Emit carve powder spray when remote teammate is carving on-screen
+          if (
+            remote.carveIntensity > 0.22 &&
+            remote.speedRatio > 0.1 &&
+            remote.isOnScreen(cameraX, cameraY, this.viewWidth, this.viewHeight, 40)
+          ) {
+            remote.sprayAccum += dt * (14 + remote.carveIntensity * 30);
+            while (remote.sprayAccum >= 1) {
+              remote.sprayAccum -= 1;
+              this.particles.emitCarveSpray(
+                remote.worldX - cameraX,
+                remote.worldY - cameraY + 4,
+                remote.boardAngle,
+                remote.lean,
+                remote.speedRatio,
+                remote.carveIntensity
+              );
+            }
           }
         }
       }
@@ -706,9 +717,67 @@ export class Game {
     if (!this.gameOver) {
       this.distanceTraveled += moveY;
 
-      // Emit snow spray particles proportional to carving edge bite & speed
+      // Check snow ramp launch
+      const ramp = this.obstacleManager.checkRampLaunch(this.player);
+      if (ramp) {
+        this.player.triggerJump(ramp.power);
+        this.terrain.breakRiderTrack("local");
+        this.particles.emitJumpTakeoff(this.player.x, this.player.y);
+        this.particles.addFloatingText(
+          this.player.x,
+          this.player.y - 36,
+          ramp.isBig ? "BIG BOOTER!" : "AIR TIME!",
+          "#f59e0b"
+        );
+        this.broadcastLocalRiderState(true);
+      }
+
+      // Handle touchdown trick & Big Air scoring
+      if (landingEvent) {
+        const airBonus = Math.round(45 + landingEvent.airTime * 40);
+        const spinDeg = landingEvent.spinDegrees;
+        const spinBonus =
+          spinDeg >= 720
+            ? 350 + ((spinDeg - 720) / 180) * 120
+            : spinDeg >= 540
+            ? 240
+            : spinDeg >= 360
+            ? 150
+            : spinDeg >= 180
+            ? 75
+            : 0;
+        const totalJumpBonus = airBonus + spinBonus;
+        this.bonusScore += totalJumpBonus;
+
+        const trickLabel =
+          spinDeg >= 720
+            ? `${spinDeg}° MEGA SPIN! +${totalJumpBonus}`
+            : spinDeg >= 180
+            ? `${spinDeg}° SPIN! +${totalJumpBonus}`
+            : `BIG AIR! +${totalJumpBonus}`;
+
+        this.particles.emitLandingBurst(
+          this.player.x,
+          this.player.y,
+          Math.min(1.6, landingEvent.peakHeight / 90)
+        );
+        this.particles.addFloatingText(
+          this.player.x,
+          this.player.y - 32,
+          trickLabel,
+          spinDeg >= 360 ? "#ea580c" : "#0284c7"
+        );
+
+        if (!this.prefersReducedMotion) {
+          this.shakeTimer = 0.14;
+          this.shakeMagnitude = 3.5;
+        }
+        this.broadcastLocalRiderState(true);
+      }
+
+      // Emit snow spray particles proportional to carving edge bite & speed (only while on snow)
       const sprayIntensity = this.player.carveIntensity;
-      if (sprayIntensity > 0.18 && this.player.speed > 90) {
+      if (!this.player.isAirborne && sprayIntensity > 0.18 && this.player.speed > 90) {
         this.sprayAccum += dt * (18 + sprayIntensity * 42);
         while (this.sprayAccum >= 1) {
           this.sprayAccum -= 1;
@@ -723,9 +792,21 @@ export class Game {
         }
       }
 
-      // 3. Check collisions & near-miss bonuses (respecting brief mid-run spawn shield)
+      // 3. Check collisions, airborne obstacle clears & near-miss bonuses
       const invulnerable = this.player.spawnShieldTimer > 0;
       const collisionResult = this.obstacleManager.checkCollisions(this.player, invulnerable);
+
+      if (collisionResult.clearedObstacles?.length > 0) {
+        for (const obs of collisionResult.clearedObstacles) {
+          this.bonusScore += 35;
+          this.particles.addFloatingText(
+            this.player.x,
+            this.player.y - this.player.airHeight * 0.72 - 30,
+            "CLEARED! +35",
+            "#10b981"
+          );
+        }
+      }
 
       if (collisionResult.nearMisses.length > 0) {
         for (const obs of collisionResult.nearMisses) {
@@ -864,6 +945,9 @@ export class Game {
 
     // 1. Snow terrain, elevation contours, moguls, piste markers, carved tracks
     this.terrain.drawGround(ctx);
+
+    // 1b. Sculpted snow kicker ramps mounted on the slope
+    this.obstacleManager.drawRamps(ctx, cameraX, cameraY);
 
     // 2. Ground shadows for all obstacles (drawn beneath entities & snow spray)
     this.obstacleManager.drawShadows(ctx, cameraX, cameraY);

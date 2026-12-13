@@ -35,6 +35,7 @@ class Obstacle {
     this.worldY = worldY; // Ground contact world Y (used for depth sorting & collision)
     this.type = type;
     this.nearMissAwarded = false;
+    this.clearedAwarded = false;
     this.swayPhase = rng() * Math.PI * 2;
     this.snowAmount = 0.55 + rng() * 0.45;
 
@@ -377,6 +378,132 @@ class Obstacle {
   }
 }
 
+class SnowRamp {
+  constructor(worldX, worldY, rng, { forceBig = false } = {}) {
+    this.kind = "ramp";
+    this.worldX = worldX;
+    this.worldY = worldY; // Center of the ramp; launch lip is toward +Y (downhill)
+    this.isBig = forceBig || rng() < 0.32;
+    this.width = this.isBig ? 88 + rng() * 14 : 74 + rng() * 12;
+    this.length = this.isBig ? 62 + rng() * 8 : 50 + rng() * 8;
+    this.lipHeight = this.isBig ? 14 : 10;
+    this.power = this.isBig ? 1.24 : 1.0;
+    this.launched = false;
+  }
+
+  draw(ctx, cameraX, cameraY) {
+    const sx = this.worldX - cameraX;
+    const sy = this.worldY - cameraY;
+    const hw = this.width * 0.5;
+    const hl = this.length * 0.5;
+    const topHW = hw * 0.84;
+    const lipH = this.lipHeight;
+
+    ctx.save();
+    ctx.translate(sx, sy);
+
+    // 1. Cast shadow downhill beyond the launch lip (communicates height immediately)
+    ctx.fillStyle = "rgba(104, 144, 180, 0.24)";
+    ctx.beginPath();
+    ctx.moveTo(-hw + 2, hl);
+    ctx.lineTo(hw + 10, hl);
+    ctx.lineTo(hw + 14, hl + lipH + 12);
+    ctx.lineTo(-hw + 8, hl + lipH + 9);
+    ctx.closePath();
+    ctx.fill();
+
+    // 2. Sculpted snow deck rising smoothly toward the downhill lip (+Y)
+    const deckGrad = ctx.createLinearGradient(0, -hl, 0, hl);
+    deckGrad.addColorStop(0, "rgba(234, 244, 252, 0.45)");
+    deckGrad.addColorStop(0.28, "#f8fcff");
+    deckGrad.addColorStop(0.85, "#ffffff");
+    deckGrad.addColorStop(1, "#e0f2fe");
+
+    ctx.fillStyle = deckGrad;
+    ctx.beginPath();
+    ctx.moveTo(-topHW, -hl);
+    ctx.lineTo(topHW, -hl);
+    ctx.lineTo(hw, hl);
+    ctx.lineTo(-hw, hl);
+    ctx.closePath();
+    ctx.fill();
+
+    // Subtle shaded side snow banks
+    ctx.strokeStyle = "rgba(148, 184, 214, 0.55)";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(-topHW, -hl);
+    ctx.lineTo(-hw, hl);
+    ctx.moveTo(topHW, -hl);
+    ctx.lineTo(hw, hl);
+    ctx.stroke();
+
+    // 3. Groomed park stripes & downhill launch chevrons on the ramp deck
+    const accent = this.isBig ? "#f59e0b" : "#0ea5e9";
+    ctx.strokeStyle = this.isBig ? "rgba(245, 158, 11, 0.55)" : "rgba(14, 165, 233, 0.45)";
+    ctx.lineWidth = 2.4;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    for (let i = 0; i < 2; i++) {
+      const cy = -hl * 0.15 + i * 16;
+      const cw = hw * (0.32 + i * 0.08);
+      ctx.beginPath();
+      ctx.moveTo(-cw, cy - 5);
+      ctx.lineTo(0, cy + 4);
+      ctx.lineTo(cw, cy - 5);
+      ctx.stroke();
+    }
+
+    // 4. Shaded vertical front drop-off face under the lip
+    const lipGrad = ctx.createLinearGradient(0, hl, 0, hl + lipH);
+    lipGrad.addColorStop(0, "#93c5fd");
+    lipGrad.addColorStop(1, "#6496c8");
+    ctx.fillStyle = lipGrad;
+    ctx.beginPath();
+    ctx.moveTo(-hw, hl);
+    ctx.lineTo(hw, hl);
+    ctx.lineTo(hw - 3, hl + lipH);
+    ctx.lineTo(-hw + 3, hl + lipH);
+    ctx.closePath();
+    ctx.fill();
+
+    // Crisp sunlit lip crest highlight
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(-hw + 1, hl);
+    ctx.lineTo(hw - 1, hl);
+    ctx.stroke();
+
+    // 5. Freestyle park gate flags framing both lip corners
+    this.drawParkFlag(ctx, -hw - 2, hl + 1, accent, -1);
+    this.drawParkFlag(ctx, hw + 2, hl + 1, accent, 1);
+
+    ctx.restore();
+  }
+
+  drawParkFlag(ctx, x, y, color, side) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.strokeStyle = "#334155";
+    ctx.lineWidth = 2.2;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(0, -22);
+    ctx.stroke();
+
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(0, -22);
+    ctx.lineTo(side * 10, -18);
+    ctx.lineTo(0, -13);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
 const CELL_SIZE = 165;
 
 export class ObstacleManager {
@@ -386,12 +513,14 @@ export class ObstacleManager {
     this.seed = seed >>> 0;
     this.cellCache = new Map();
     this.obstacles = [];
+    this.ramps = [];
   }
 
   setSeed(seed) {
     this.seed = (seed >>> 0) || 1337;
     this.cellCache.clear();
     this.obstacles = [];
+    this.ramps = [];
   }
 
   pickObstacleType(r) {
@@ -402,7 +531,7 @@ export class ObstacleManager {
     return "stump";
   }
 
-  generateCellObstacle(cx, cy) {
+  generateCellEntity(cx, cy) {
     // Keep the summit above the starting line completely open
     if (cy < 1) return null;
 
@@ -411,6 +540,14 @@ export class ObstacleManager {
     const jitterX = rng();
     const jitterY = rng();
     const typeRoll = rng();
+    const rampRoll = rng();
+
+    // Welcoming starter snow kicker right down the opening chute so players can launch early
+    if (cx === 0 && cy === 3) {
+      return new SnowRamp(0, 560, rng, {
+        forceBig: false,
+      });
+    }
 
     // Bounded jitter guarantees clean minimum spacing between adjacent cells
     const worldX = (cx + 0.22 + jitterX * 0.56) * CELL_SIZE;
@@ -428,12 +565,17 @@ export class ObstacleManager {
     const difficulty = Math.min(1, Math.max(0, worldY) / 28000);
     const spawnChance = 0.14 + warmup * 0.14 + difficulty * 0.18;
 
-    if (spawnRoll > spawnChance) {
-      return null;
+    if (spawnRoll <= spawnChance) {
+      const type = this.pickObstacleType(typeRoll);
+      return new Obstacle(worldX, worldY, type, rng);
     }
 
-    const type = this.pickObstacleType(typeRoll);
-    return new Obstacle(worldX, worldY, type, rng);
+    // Spawn sculpted snow kickers deterministically in open cells (checker-spaced so ramps don't overlap)
+    if (cy >= 3 && ((cx + cy) & 1) === 0 && rampRoll < 0.115) {
+      return new SnowRamp(worldX, worldY, rng);
+    }
+
+    return null;
   }
 
   syncVisibleObstacles(cameraX, cameraY) {
@@ -446,17 +588,22 @@ export class ObstacleManager {
     const minCy = Math.floor((cameraY - padTop) / CELL_SIZE);
     const maxCy = Math.floor((cameraY + this.canvasHeight + padBottom) / CELL_SIZE);
 
-    const visible = [];
+    const visibleObstacles = [];
+    const visibleRamps = [];
     for (let cy = minCy; cy <= maxCy; cy++) {
       for (let cx = minCx; cx <= maxCx; cx++) {
         const key = `${cx},${cy}`;
-        let obs = this.cellCache.get(key);
-        if (obs === undefined) {
-          obs = this.generateCellObstacle(cx, cy);
-          this.cellCache.set(key, obs);
+        let entity = this.cellCache.get(key);
+        if (entity === undefined) {
+          entity = this.generateCellEntity(cx, cy);
+          this.cellCache.set(key, entity);
         }
-        if (obs !== null) {
-          visible.push(obs);
+        if (entity !== null) {
+          if (entity.kind === "ramp") {
+            visibleRamps.push(entity);
+          } else {
+            visibleObstacles.push(entity);
+          }
         }
       }
     }
@@ -473,7 +620,14 @@ export class ObstacleManager {
       }
     }
 
-    this.obstacles = visible;
+    this.obstacles = visibleObstacles;
+    this.ramps = visibleRamps;
+  }
+
+  drawRamps(ctx, cameraX, cameraY) {
+    for (const ramp of this.ramps) {
+      ramp.draw(ctx, cameraX, cameraY);
+    }
   }
 
   drawShadows(ctx, cameraX, cameraY) {
@@ -483,11 +637,12 @@ export class ObstacleManager {
   }
 
   /**
-   * Depth-sorts all obstacles and all riders (local + visible remote riders)
-   * by worldY for crisp 2.5D layering.
+   * Depth-sorts all obstacles and grounded riders by worldY, then draws
+   * airborne riders above trees and boulders so jumps visually soar over obstacles.
    */
   drawDepthSorted(ctx, cameraX, cameraY, riders) {
     const drawList = [];
+    const airborneRiders = [];
 
     for (const obs of this.obstacles) {
       drawList.push({
@@ -498,26 +653,56 @@ export class ObstacleManager {
     }
 
     for (const rider of riders) {
-      drawList.push({
-        y: rider.worldY,
-        kind: "rider",
-        item: rider,
-      });
+      if ((rider.airHeight || 0) > 10) {
+        airborneRiders.push(rider);
+      } else {
+        drawList.push({
+          y: rider.worldY,
+          kind: "rider",
+          item: rider,
+        });
+      }
     }
 
     drawList.sort((a, b) => a.y - b.y);
 
     for (const entry of drawList) {
-      if (entry.kind === "obstacle") {
-        entry.item.draw(ctx, cameraX, cameraY);
-      } else {
-        entry.item.draw(ctx, cameraX, cameraY);
+      entry.item.draw(ctx, cameraX, cameraY);
+    }
+
+    if (airborneRiders.length > 0) {
+      airborneRiders.sort((a, b) => a.worldY - b.worldY);
+      for (const rider of airborneRiders) {
+        rider.draw(ctx, cameraX, cameraY);
       }
     }
   }
 
+  checkRampLaunch(player) {
+    if (player.isAirborne || player.crashed) return null;
+
+    for (const ramp of this.ramps) {
+      if (ramp.launched) continue;
+
+      const dx = player.worldX - ramp.worldX;
+      const dy = player.worldY - ramp.worldY;
+      const halfW = ramp.width * 0.54;
+      const halfL = ramp.length * 0.5;
+
+      // Trigger launch cleanly as the snowboard crosses the upper ramp lip
+      if (Math.abs(dx) <= halfW && dy >= -halfL * 0.15 && dy <= halfL + 10) {
+        ramp.launched = true;
+        return ramp;
+      }
+    }
+
+    return null;
+  }
+
   checkCollisions(player, invulnerable = false) {
     const nearMisses = [];
+    const clearedObstacles = [];
+    const isClearingAirborne = (player.airHeight || 0) > 10;
 
     for (const obs of this.obstacles) {
       const dx = player.worldX - obs.worldX;
@@ -525,8 +710,17 @@ export class ObstacleManager {
       const dist = Math.hypot(dx, dy);
       const hitDist = player.collisionRadius + obs.hitRadius;
 
+      if (isClearingAirborne) {
+        // Flying cleanly over an obstacle awards an obstacle-clear bonus!
+        if (!obs.clearedAwarded && dist < hitDist + 16) {
+          obs.clearedAwarded = true;
+          clearedObstacles.push(obs);
+        }
+        continue;
+      }
+
       if (!invulnerable && dist < hitDist) {
-        return { collided: true, obstacle: obs, nearMisses };
+        return { collided: true, obstacle: obs, nearMisses, clearedObstacles };
       }
 
       // Award "Close Call!" when tightly carving past an obstacle just as it passes the rider
@@ -537,7 +731,7 @@ export class ObstacleManager {
       }
     }
 
-    return { collided: false, obstacle: null, nearMisses };
+    return { collided: false, obstacle: null, nearMisses, clearedObstacles };
   }
 
   handleResize(canvasWidth, canvasHeight) {
