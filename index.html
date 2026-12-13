@@ -18,16 +18,33 @@
     <div id="app">
       <canvas id="gameCanvas"></canvas>
 
-      <!-- Top-Left Speedometer & Carve HUD -->
-      <div class="hud-panel hud-left" aria-live="off">
-        <div class="speed-header">
-          <span id="speedValue" class="speed-number">0</span>
-          <span class="speed-unit">km/h</span>
+      <!-- Top-Left Speedometer & Live View Switcher -->
+      <div class="hud-left-stack">
+        <div class="hud-panel hud-left" aria-live="off">
+          <div class="speed-header">
+            <span id="speedValue" class="speed-number">0</span>
+            <span class="speed-unit">km/h</span>
+          </div>
+          <div class="speed-bar-track">
+            <div id="speedBarFill" class="speed-bar-fill" data-tier="cruise"></div>
+          </div>
+          <div id="steerIndicator" class="steer-indicator">FALL LINE</div>
         </div>
-        <div class="speed-bar-track">
-          <div id="speedBarFill" class="speed-bar-fill" data-tier="cruise"></div>
-        </div>
-        <div id="steerIndicator" class="steer-indicator">FALL LINE</div>
+
+        <button
+          id="viewToggleButton"
+          type="button"
+          class="hud-view-toggle"
+          aria-label="Switch camera view"
+          title="Switch between Top-Down and First-Person view (V)"
+        >
+          <svg class="hud-view-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M2 10s3.2-5.5 8-5.5S18 10 18 10s-3.2 5.5-8 5.5S2 10 2 10Z" />
+            <circle cx="10" cy="10" r="2.5" />
+          </svg>
+          <span id="viewToggleLabel">Top-Down</span>
+          <kbd class="hud-view-kbd" aria-hidden="true">V</kbd>
+        </button>
       </div>
 
       <!-- Top-Center Multiplayer Squad HUD (shown in multiplayer rooms) -->
@@ -168,6 +185,28 @@
                 <li><strong>↓ / S</strong> — Speed Tuck</li>
                 <li><strong>↑ / W / Space</strong> — Edge Brake</li>
               </ul>
+            </div>
+          </div>
+
+          <div class="view-mode-row" role="group" aria-label="Camera view">
+            <span class="view-mode-label">View</span>
+            <div class="view-segmented">
+              <button
+                id="viewTopDownOption"
+                type="button"
+                class="view-seg-btn is-active"
+                aria-pressed="true"
+              >
+                Top-Down
+              </button>
+              <button
+                id="viewFpvOption"
+                type="button"
+                class="view-seg-btn"
+                aria-pressed="false"
+              >
+                First-Person
+              </button>
             </div>
           </div>
 

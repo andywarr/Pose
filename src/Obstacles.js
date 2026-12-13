@@ -578,15 +578,28 @@ export class ObstacleManager {
     return null;
   }
 
-  syncVisibleObstacles(cameraX, cameraY) {
-    const padX = 280;
-    const padTop = 200;
-    const padBottom = 260;
+  syncVisibleObstacles(cameraX, cameraY, { extendedHorizon = false, focusX = null, focusY = null } = {}) {
+    let minWorldX;
+    let maxWorldX;
+    let minWorldY;
+    let maxWorldY;
 
-    const minCx = Math.floor((cameraX - padX) / CELL_SIZE);
-    const maxCx = Math.floor((cameraX + this.canvasWidth + padX) / CELL_SIZE);
-    const minCy = Math.floor((cameraY - padTop) / CELL_SIZE);
-    const maxCy = Math.floor((cameraY + this.canvasHeight + padBottom) / CELL_SIZE);
+    if (extendedHorizon && focusX !== null && focusY !== null) {
+      minWorldX = focusX - 1150;
+      maxWorldX = focusX + 1150;
+      minWorldY = focusY - 480;
+      maxWorldY = focusY + 1480;
+    } else {
+      minWorldX = cameraX - 280;
+      maxWorldX = cameraX + this.canvasWidth + 280;
+      minWorldY = cameraY - 200;
+      maxWorldY = cameraY + this.canvasHeight + 260;
+    }
+
+    const minCx = Math.floor(minWorldX / CELL_SIZE);
+    const maxCx = Math.floor(maxWorldX / CELL_SIZE);
+    const minCy = Math.floor(minWorldY / CELL_SIZE);
+    const maxCy = Math.floor(maxWorldY / CELL_SIZE);
 
     const visibleObstacles = [];
     const visibleRamps = [];
@@ -609,7 +622,8 @@ export class ObstacleManager {
     }
 
     // Periodically evict cells far outside the active viewport to keep memory flat
-    if (this.cellCache.size > 420) {
+    const cacheLimit = extendedHorizon ? 720 : 420;
+    if (this.cellCache.size > cacheLimit) {
       for (const key of this.cellCache.keys()) {
         const comma = key.indexOf(",");
         const cx = Number(key.slice(0, comma));

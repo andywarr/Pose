@@ -38,6 +38,12 @@ export class UI {
     this.restartButton = document.getElementById("restartButton");
     this.switchModeButton = document.getElementById("switchModeButton");
 
+    // Camera view mode controls (Top-Down vs First-Person)
+    this.viewToggleButton = document.getElementById("viewToggleButton");
+    this.viewToggleLabel = document.getElementById("viewToggleLabel");
+    this.viewTopDownOption = document.getElementById("viewTopDownOption");
+    this.viewFpvOption = document.getElementById("viewFpvOption");
+
     // Multiplayer UI elements
     this.mpDisclosure = document.getElementById("mpDisclosure");
     this.mpSummaryBadge = document.getElementById("mpSummaryBadge");
@@ -416,6 +422,28 @@ export class UI {
     }, 3200);
   }
 
+  setViewMode(viewMode) {
+    const isFpv = viewMode === "fpv";
+    if (this.viewToggleButton) {
+      this.viewToggleButton.dataset.view = isFpv ? "fpv" : "topdown";
+      this.viewToggleButton.setAttribute(
+        "aria-label",
+        isFpv ? "First-Person view active — switch to Top-Down" : "Top-Down view active — switch to First-Person"
+      );
+    }
+    if (this.viewToggleLabel) {
+      this.viewToggleLabel.textContent = isFpv ? "First-Person" : "Top-Down";
+    }
+    if (this.viewTopDownOption) {
+      this.viewTopDownOption.classList.toggle("is-active", !isFpv);
+      this.viewTopDownOption.setAttribute("aria-pressed", String(!isFpv));
+    }
+    if (this.viewFpvOption) {
+      this.viewFpvOption.classList.toggle("is-active", isFpv);
+      this.viewFpvOption.setAttribute("aria-pressed", String(isFpv));
+    }
+  }
+
   setCameraVisible(visible) {
     if (this.videoContainer) {
       this.videoContainer.classList.toggle("hidden", !visible);
@@ -592,6 +620,8 @@ export class UI {
     onLeaveRoom,
     onNativeShare,
     onNameChange,
+    onToggleView,
+    onSelectViewMode,
   }) {
     if (this.tiltModeButton && onStartTilt) {
       this.tiltModeButton.addEventListener("click", onStartTilt);
@@ -644,6 +674,18 @@ export class UI {
       this.playerNameInput.addEventListener("input", () => {
         onNameChange(this.playerNameInput.value);
       });
+    }
+    if (this.viewToggleButton && onToggleView) {
+      this.viewToggleButton.addEventListener("click", (e) => {
+        e.currentTarget.blur();
+        onToggleView();
+      });
+    }
+    if (this.viewTopDownOption && onSelectViewMode) {
+      this.viewTopDownOption.addEventListener("click", () => onSelectViewMode("topdown"));
+    }
+    if (this.viewFpvOption && onSelectViewMode) {
+      this.viewFpvOption.addEventListener("click", () => onSelectViewMode("fpv"));
     }
   }
 }
