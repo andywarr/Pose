@@ -1,4 +1,4 @@
-const CACHE_NAME = "snowboard-pose-v10";
+const CACHE_NAME = "snowboard-pose-v11";
 const PRECACHE_URLS = [
   "./",
   "./index.html",

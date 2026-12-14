@@ -553,17 +553,25 @@ export class ObstacleManager {
     const worldX = (cx + 0.22 + jitterX * 0.56) * CELL_SIZE;
     const worldY = (cy + 0.22 + jitterY * 0.56) * CELL_SIZE;
 
-    // Wide, fair starting chute so solo & multiplayer squads drop in cleanly
-    if (worldY < 420 && Math.abs(worldX) < 230) {
+    // Wide, welcoming starting chute so beginners & multiplayer squads ease in smoothly
+    if (worldY < 560 && Math.abs(worldX) < 280) {
       return null;
     }
-    if (worldY < 760 && Math.abs(worldX) < 125) {
+    if (worldY < 1100 && Math.abs(worldX) < 160) {
       return null;
     }
 
-    const warmup = Math.min(1, Math.max(0, worldY - 220) / 1800);
-    const difficulty = Math.min(1, Math.max(0, worldY) / 28000);
-    const spawnChance = 0.14 + warmup * 0.14 + difficulty * 0.18;
+    // Progressive ski-run density curve:
+    // Green (0-180m): very open 5.5% -> 12%
+    // Blue (180-450m): flowing 12% -> 22%
+    // Black (450-950m): technical 22% -> 33%
+    // Double Black (950m+): intense up to 42%
+    const greenRamp = Math.min(1, Math.max(0, worldY - 350) / 3000);
+    const blueRamp = Math.min(1, Math.max(0, worldY - 3240) / 5000);
+    const blackRamp = Math.min(1, Math.max(0, worldY - 8100) / 14000);
+    const doubleBlackRamp = Math.min(1, Math.max(0, worldY - 17100) / 18000);
+    const spawnChance =
+      0.055 + greenRamp * 0.065 + blueRamp * 0.1 + blackRamp * 0.11 + doubleBlackRamp * 0.09;
 
     if (spawnRoll <= spawnChance) {
       const type = this.pickObstacleType(typeRoll);

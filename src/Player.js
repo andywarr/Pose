@@ -328,22 +328,22 @@ export class Player {
     // Visual dimensions (snowboard)
     this.width = 18;
     this.height = 54;
-    // Forgiving ground-contact hitbox radius
-    this.collisionRadius = 15;
+    // Forgiving ground-contact hitbox radius so brushing snowy pine tips feels fair
+    this.collisionRadius = 11.5;
 
     // Physics state (world-space velocity in px/s)
     this.boardAngle = 0;
     this.angularVelocity = 0;
     this.vx = 0;
-    this.vy = 180;
-    this.speed = 180;
+    this.vy = 140;
+    this.speed = 140;
 
-    // Tuning constants
-    this.baseMaxSpeed = 560;
+    // Progressive speed curve: breezy Green Circle start (~42 km/h) ramping to Double Black (~105 km/h)
+    this.baseMaxSpeed = 340;
     this.peakMaxSpeed = 840;
     this.maxAngle = 1.32;
-    this.turnAccel = 7.4;
-    this.maxAngularVelocity = 3.2;
+    this.turnAccel = 8.2;
+    this.maxAngularVelocity = 3.4;
 
     // Carving & animation state
     this.lean = 0;
@@ -513,9 +513,12 @@ export class Player {
       return landingEvent;
     }
 
-    // 1. Progressive slope speed cap based on mountain progression
+    // 1. Smooth progressive slope speed curve:
+    //    Green (0-180m): ~42-50 km/h | Blue (180-450m): ~50-68 km/h | Black (450-950m): ~68-90 km/h | Double Black (950m+): up to 105+ km/h
     const effectiveProgress = Math.max(distanceTraveled, this.worldY);
-    const slopeProgress = Math.min(1, effectiveProgress / 26000);
+    const linearProgress = Math.min(1, effectiveProgress / 34000);
+    // Ease-in-out style ramp: gentle opening, steady mid-mountain build, fast summit pro speeds
+    const slopeProgress = Math.pow(linearProgress, 0.85);
     const currentMaxSpeed =
       this.baseMaxSpeed + (this.peakMaxSpeed - this.baseMaxSpeed) * slopeProgress;
 
@@ -553,24 +556,24 @@ export class Player {
     let forwardSpeed = this.vx * fx + this.vy * fy;
     let lateralSpeed = this.vx * rx + this.vy * ry;
 
-    // 4. Fall-line gravity acceleration along board heading
+    // 4. Fall-line gravity acceleration along board heading (gentler at top, steeper deeper down)
     const fallLineAlignment = Math.max(0, Math.cos(this.boardAngle));
-    const slopeGravity = (295 + slopeProgress * 125) * (this.isTucking ? 1.34 : 1.0);
+    const slopeGravity = (195 + slopeProgress * 225) * (this.isTucking ? 1.34 : 1.0);
     forwardSpeed += slopeGravity * fallLineAlignment * dt;
 
     // 5. Snow carving drag, edge bite, and optional braking
     const traverseAmount = Math.abs(Math.sin(this.boardAngle));
-    const edgeDrag = 0.22 + traverseAmount * traverseAmount * 0.92 + (braking ? 2.4 : 0);
+    const edgeDrag = 0.24 + traverseAmount * traverseAmount * 0.96 + (braking ? 2.6 : 0);
     const aeroDrag = 0.00028 * (this.isTucking ? 0.72 : 1.0);
     forwardSpeed -= (forwardSpeed * edgeDrag * 0.45 + forwardSpeed * forwardSpeed * aeroDrag) * dt;
 
-    const edgeGrip = braking ? 3.8 : 5.4 + Math.abs(steer) * 1.4;
+    const edgeGrip = braking ? 4.2 : 6.0 + Math.abs(steer) * 1.6;
     const prevLateral = lateralSpeed;
     lateralSpeed *= Math.exp(-edgeGrip * dt);
     const scrubbedSlip = Math.abs(prevLateral - lateralSpeed);
-    forwardSpeed -= scrubbedSlip * 0.22;
+    forwardSpeed -= scrubbedSlip * 0.2;
 
-    const minSpeed = braking ? 65 : 135;
+    const minSpeed = braking ? 55 : 115;
     const maxAllowed = this.isTucking ? currentMaxSpeed * 1.12 : currentMaxSpeed;
     forwardSpeed = Math.max(minSpeed, Math.min(maxAllowed, forwardSpeed));
 

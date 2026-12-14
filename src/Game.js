@@ -80,6 +80,7 @@ export class Game {
     this.distanceTraveled = 0;
     this.topSpeedKmh = 0;
     this.closeCalls = 0;
+    this.slopeTier = 0; // 0: Green, 1: Blue (180m), 2: Black (450m), 3: Double Black (950m)
 
     this.gameOver = false;
     this.gameStarted = false;
@@ -597,6 +598,7 @@ export class Game {
     this.distanceTraveled = 0;
     this.topSpeedKmh = 0;
     this.closeCalls = 0;
+    this.slopeTier = 0; // 0: Green, 1: Blue (180m), 2: Black (450m), 3: Double Black (950m)
     this.gameOver = false;
     this.shakeTimer = 0;
     this.shakeMagnitude = 0;
@@ -780,6 +782,19 @@ export class Game {
 
     if (!this.gameOver) {
       this.distanceTraveled += moveY;
+
+      // Announce progressive alpine slope difficulty milestones
+      const distMetersNow = this.distanceTraveled / 18;
+      if (this.slopeTier === 0 && distMetersNow >= 180) {
+        this.slopeTier = 1;
+        this.particles.addFloatingText(this.player.x, this.player.y - 44, "■ BLUE RUN — PICKING UP SPEED!", "#0284c7");
+      } else if (this.slopeTier === 1 && distMetersNow >= 450) {
+        this.slopeTier = 2;
+        this.particles.addFloatingText(this.player.x, this.player.y - 44, "◆ BLACK DIAMOND!", "#0f172a");
+      } else if (this.slopeTier === 2 && distMetersNow >= 950) {
+        this.slopeTier = 3;
+        this.particles.addFloatingText(this.player.x, this.player.y - 44, "◆◆ DOUBLE BLACK!", "#dc2626");
+      }
 
       // Check snow ramp launch
       const ramp = this.obstacleManager.checkRampLaunch(this.player);
