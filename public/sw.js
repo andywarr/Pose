@@ -1,4 +1,4 @@
-const CACHE_NAME = "snowboard-pose-v11";
+const CACHE_NAME = "snowboard-pose-v12";
 const PRECACHE_URLS = [
   "./",
   "./index.html",
@@ -32,26 +32,12 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => {
-        const staleKeys = keys.filter((key) => key !== CACHE_NAME);
-        return Promise.all(staleKeys.map((key) => caches.delete(key))).then(
-          () => staleKeys.length > 0
-        );
-      })
-      .then((replacedOldCache) =>
-        self.clients.claim().then(() => {
-          if (!replacedOldCache) return;
-          return self.clients.matchAll({ type: "window" }).then((clients) =>
-            Promise.all(
-              clients.map((client) =>
-                typeof client.navigate === "function"
-                  ? client.navigate(client.url).catch(() => {})
-                  : Promise.resolve()
-              )
-            )
-          );
-        })
+      .then((keys) =>
+        Promise.all(
+          keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key))
+        )
       )
+      .then(() => self.clients.claim())
   );
 });
 

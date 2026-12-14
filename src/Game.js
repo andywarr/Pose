@@ -3,7 +3,6 @@ import { RemotePlayer } from "./RemotePlayer.js";
 import { ObstacleManager } from "./Obstacles.js";
 import { Terrain } from "./Terrain.js";
 import { ParticleSystem } from "./Particles.js";
-import { FirstPersonRenderer } from "./FirstPersonRenderer.js";
 import { UI } from "./UI.js";
 import { PoseController } from "./PoseController.js";
 import { TiltController } from "./TiltController.js";
@@ -12,7 +11,6 @@ import { MultiplayerManager, readJoinCodeFromURL } from "./MultiplayerManager.js
 import { isMobile } from "./device.js";
 
 const BEST_SCORE_KEY = "snowboard_pose_best_score_v2";
-const VIEW_MODE_KEY = "snowboard_pose_view_mode_v1";
 
 export class Game {
   constructor(canvasId, videoId) {
@@ -33,21 +31,10 @@ export class Game {
     this.remotePlayers = new Map();
     this.obstacleManager = null;
     this.particles = new ParticleSystem();
-    this.fpvRenderer = new FirstPersonRenderer();
     this.poseController = null;
     this.tiltController = new TiltController();
     this.isMobile = isMobile();
     this.wakeLock = new WakeLockManager(this.isMobile);
-
-    // Camera view mode: "topdown" or "fpv" (persisted in localStorage)
-    let savedView = "topdown";
-    try {
-      const stored = localStorage.getItem(VIEW_MODE_KEY);
-      if (stored === "fpv" || stored === "topdown") savedView = stored;
-    } catch {
-      // Ignore storage errors
-    }
-    this.viewMode = savedView;
 
     // Multiplayer session manager
     this.multiplayer = new MultiplayerManager({
@@ -113,8 +100,6 @@ export class Game {
     this.joinMultiplayerRoom = this.joinMultiplayerRoom.bind(this);
     this.leaveMultiplayerRoom = this.leaveMultiplayerRoom.bind(this);
     this.shareNativeLink = this.shareNativeLink.bind(this);
-    this.toggleViewMode = this.toggleViewMode.bind(this);
-    this.setViewMode = this.setViewMode.bind(this);
   }
 
   async initialize() {
@@ -128,7 +113,6 @@ export class Game {
     this.syncHUD();
 
     this.ui.applyDeviceMode(this.isMobile);
-    this.ui.setViewMode(this.viewMode);
     this.ui.setPlayerNameValue(this.multiplayer.getLocalName());
     this.ui.showInstructions();
     this.ui.setTiltControlsVisible(false);
@@ -156,8 +140,6 @@ export class Game {
       onLeaveRoom: this.leaveMultiplayerRoom,
       onNativeShare: this.shareNativeLink,
       onNameChange: (name) => this.multiplayer.setLocalName(name),
-      onToggleView: this.toggleViewMode,
-      onSelectViewMode: this.setViewMode,
     });
 
     // If opened via a shared join link (?join=CODE), join the room automatically
@@ -224,7 +206,8 @@ export class Game {
     }
     if (this.obstacleManager) {
       this.obstacleManager.setSeed(this.multiplayer.getMountainSeed());
-      this.syncObstaclesForView();
+      const { cameraX, cameraY } = this.player.getCamera();
+      this.obstacleManager.syncVisibleObstacles(cameraX, cameraY);
     }
     this.draw();
   }
@@ -241,40 +224,6 @@ export class Game {
       });
     } catch {
       // User dismissed share sheet
-    }
-  }
-
-  setViewMode(mode) {
-    const next = mode === "fpv" ? "fpv" : "topdown";
-    if (this.viewMode === next) return;
-    this.viewMode = next;
-    try {
-      localStorage.setItem(VIEW_MODE_KEY, next);
-    } catch {
-      // Ignore storage errors
-    }
-    this.ui.setViewMode(next);
-    if (this.player && this.obstacleManager) {
-      this.syncObstaclesForView();
-      this.draw();
-    }
-  }
-
-  toggleViewMode() {
-    this.setViewMode(this.viewMode === "fpv" ? "topdown" : "fpv");
-  }
-
-  syncObstaclesForView() {
-    if (!this.player || !this.obstacleManager) return;
-    const { cameraX, cameraY } = this.player.getCamera();
-    if (this.viewMode === "fpv") {
-      this.obstacleManager.syncVisibleObstacles(cameraX, cameraY, {
-        extendedHorizon: true,
-        focusX: this.player.worldX,
-        focusY: this.player.worldY,
-      });
-    } else {
-      this.obstacleManager.syncVisibleObstacles(cameraX, cameraY);
     }
   }
 
@@ -295,7 +244,8 @@ export class Game {
     }
     if (this.obstacleManager) {
       this.obstacleManager.setSeed(this.multiplayer.getMountainSeed());
-      this.syncObstaclesForView();
+      const { cameraX, cameraY } = this.player.getCamera();
+      this.obstacleManager.syncVisibleObstacles(cameraX, cameraY);
     }
     this.draw();
   }
@@ -413,7 +363,7 @@ export class Game {
     } else {
       this.obstacleManager.handleResize(this.viewWidth, this.viewHeight);
     }
-    this.syncObstaclesForView();
+    this.obstacleManager.syncVisibleObstacles(cameraX, cameraY);
 
     this.draw();
   }
@@ -425,9 +375,6 @@ export class Game {
     if (e.key === "ArrowRight" || e.key === "d" || e.key === "D") this.keys.right = true;
     if (e.key === "ArrowUp" || e.key === "w" || e.key === "W" || e.key === " ") this.keys.up = true;
     if (e.key === "ArrowDown" || e.key === "s" || e.key === "S") this.keys.down = true;
-    if (!e.repeat && (e.key === "v" || e.key === "V")) {
-      this.toggleViewMode();
-    }
 
     if (this.gameOver && (e.key === "Enter" || e.key === "r" || e.key === "R")) {
       this.restart();
@@ -626,10 +573,9 @@ export class Game {
     this.terrain.reset(cameraX, cameraY);
 
     this.obstacleManager = new ObstacleManager(this.viewWidth, this.viewHeight, seed);
-    this.syncObstaclesForView();
+    this.obstacleManager.syncVisibleObstacles(cameraX, cameraY);
 
     this.particles.reset();
-    this.fpvRenderer.reset();
   }
 
   startGameLoop() {
@@ -736,7 +682,7 @@ export class Game {
 
     // 2. Update terrain, shared deterministic obstacles & ramps, and remote riders
     this.terrain.update(cameraX, cameraY, moveX, moveY, this.player, dt);
-    this.syncObstaclesForView();
+    this.obstacleManager.syncVisibleObstacles(cameraX, cameraY);
 
     for (const remote of this.remotePlayers.values()) {
       if (!remote.isActiveOnMountain()) continue;
@@ -1020,20 +966,6 @@ export class Game {
       const sx = (Math.random() - 0.5) * 2 * this.shakeMagnitude * decay;
       const sy = (Math.random() - 0.5) * 2 * this.shakeMagnitude * decay;
       ctx.translate(sx, sy);
-    }
-
-    if (this.viewMode === "fpv") {
-      this.fpvRenderer.draw(ctx, {
-        player: this.player,
-        terrain: this.terrain,
-        obstacleManager: this.obstacleManager,
-        particles: this.particles,
-        remotePlayers: this.multiplayer.active ? this.remotePlayers : null,
-        viewWidth: this.viewWidth,
-        viewHeight: this.viewHeight,
-      });
-      ctx.restore();
-      return;
     }
 
     // 1. Snow terrain, elevation contours, moguls, piste markers, carved tracks
