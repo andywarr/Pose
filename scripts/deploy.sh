@@ -39,4 +39,11 @@ rsync -avz --delete -e "ssh -i \"$DEPLOY_KEY\"" dist/ "${DEPLOY_HOST}:${DEPLOY_P
 echo "==> Ensuring web-readable permissions on ${DEPLOY_PATH}..."
 ssh -i "$DEPLOY_KEY" "$DEPLOY_HOST" "chmod -R a+rX \"$DEPLOY_PATH\""
 
+if [[ -f "server/snowboard-ws.mjs" ]]; then
+  echo "==> Updating snowboard-ws WebSocket relay..."
+  ssh -i "$DEPLOY_KEY" "$DEPLOY_HOST" "mkdir -p ~/snowboard-ws"
+  scp -i "$DEPLOY_KEY" server/snowboard-ws.mjs "${DEPLOY_HOST}:~/snowboard-ws/snowboard-ws.mjs"
+  ssh -i "$DEPLOY_KEY" "$DEPLOY_HOST" "bash -lc 'pm2 describe snowboard-ws >/dev/null 2>&1 && pm2 restart snowboard-ws || pm2 start ~/snowboard-ws/snowboard-ws.mjs --name snowboard-ws'"
+fi
+
 echo "==> Deploy complete!"

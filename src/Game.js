@@ -283,7 +283,11 @@ export class Game {
       roomCode: this.multiplayer.roomCode,
       shareLink: this.multiplayer.getShareLink(),
     });
-    this.ui.updateMultiplayerRoster(this.multiplayer.getAllPlayers(), this.multiplayer.active);
+    this.ui.updateMultiplayerRoster(
+      this.multiplayer.getAllPlayers(),
+      this.multiplayer.active,
+      this.multiplayer.connectionState
+    );
 
     if (this.player) {
       this.player.setColorIndex(this.multiplayer.localColorIndex);
@@ -296,7 +300,11 @@ export class Game {
   }
 
   handlePlayersChanged(players) {
-    this.ui.updateMultiplayerRoster(players, this.multiplayer.active);
+    this.ui.updateMultiplayerRoster(
+      players,
+      this.multiplayer.active,
+      this.multiplayer.connectionState
+    );
 
     if (this.player) {
       this.player.setColorIndex(this.multiplayer.localColorIndex);

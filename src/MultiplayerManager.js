@@ -1,12 +1,15 @@
-import { joinRoom } from "trystero";
+import { MqttWsClient } from "./MqttWsClient.js";
 import { PLAYER_PALETTES } from "./PlayerStyles.js";
 
-const APP_ID = "andywarr-snowboard-pose-v1";
 const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 const CODE_LENGTH = 5;
 const NAME_STORAGE_KEY = "snowboard_pose_rider_name_v1";
-const PEER_TIMEOUT_MS = 6500;
-const HEARTBEAT_INTERVAL_MS = 1800;
+const PEER_TIMEOUT_MS = 12000;
+const HEARTBEAT_INTERVAL_MS = 1500;
+const MQTT_BROKER_URLS = [
+  "wss://broker.emqx.io:8084/mqtt",
+  "wss://broker.hivemq.com:8884/mqtt",
+];
 
 export function generateJoinCode() {
   const bytes = new Uint8Array(CODE_LENGTH);
@@ -49,6 +52,9 @@ export function readJoinCodeFromURL() {
 
 export function buildJoinLink(roomCode) {
   const url = new URL(window.location.href);
+  if (!url.pathname.endsWith("/") && !url.pathname.endsWith(".html")) {
+    url.pathname += "/";
+  }
   url.searchParams.set("join", roomCode);
   url.hash = "";
   return url.toString();
@@ -82,6 +88,23 @@ function loadDefaultName() {
   return "";
 }
 
+function getOwnRelayUrl(roomCode) {
+  try {
+    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+    const host = window.location.host;
+    // Only probe same-origin /snowboard/ws when deployed on a real host (skip Vite localhost)
+    if (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1") {
+      return null;
+    }
+    const basePath = window.location.pathname.startsWith("/snowboard")
+      ? "/snowboard/ws"
+      : "/ws";
+    return `${proto}//${host}${basePath}?room=${encodeURIComponent(roomCode)}`;
+  } catch {
+    return null;
+  }
+}
+
 export class MultiplayerManager {
   constructor(callbacks = {}) {
     this.callbacks = callbacks;
@@ -98,16 +121,20 @@ export class MultiplayerManager {
     this.round = 1;
     this.roomSeed = hashStringToSeed(`solo-${Date.now()}`);
     this.active = false;
-    this.connectionState = "idle"; // "idle" | "connecting" | "connected"
+    this.connectionState = "idle"; // "idle" | "connecting" | "connected" | "reconnecting"
 
-    this.room = null;
-    this.msgAction = null;
-    this.channel = null;
-    this.trysteroPeerToPlayer = new Map();
+    // Network transports
+    this.channel = null; // Same-browser BroadcastChannel
+    this.directWs = null; // Same-origin server WebSocket relay (preferred when nginx proxied)
+    this.directWsConnected = false;
+    this.directWsReconnectTimer = null;
+    this.mqttClient = null; // Mobile-safe WSS MQTT fallback (works across 5G CGNAT/Wi-Fi immediately)
+    this.mqttConnected = false;
 
     // Remote peers keyed by playerId
     this.peers = new Map();
     this.localColorIndex = 0;
+    this.localSlotIndex = 0;
 
     this.sendSeq = 0;
     this.heartbeatInterval = null;
@@ -115,7 +142,13 @@ export class MultiplayerManager {
     this.lastStateBroadcastAt = 0;
 
     this.handleBeforeUnload = this.handleBeforeUnload.bind(this);
+    this.handleResume = this.handleResume.bind(this);
+    this.handleVisibilityChange = this.handleVisibilityChange.bind(this);
+
     window.addEventListener("beforeunload", this.handleBeforeUnload);
+    window.addEventListener("pageshow", this.handleResume);
+    window.addEventListener("online", this.handleResume);
+    document.addEventListener("visibilitychange", this.handleVisibilityChange);
   }
 
   getDisplayName(playerId, rawName, slotIndex) {
@@ -163,6 +196,13 @@ export class MultiplayerManager {
     return this.joinRoom(code, { isHost: true });
   }
 
+  setConnectionState(nextState) {
+    if (this.connectionState === nextState) return;
+    this.connectionState = nextState;
+    this.callbacks.onConnectionStateChanged?.(this.connectionState, this.roomCode);
+    this.emitPlayersChanged();
+  }
+
   joinRoom(rawCode, { isHost = false } = {}) {
     const code = normalizeJoinCode(rawCode);
     if (code.length < 4) {
@@ -182,7 +222,6 @@ export class MultiplayerManager {
     this.active = true;
     this.connectionState = "connecting";
     this.peers.clear();
-    this.trysteroPeerToPlayer.clear();
     this.recomputeSlots();
 
     // Update URL cleanly so refreshing or copying the address bar keeps the room
@@ -194,7 +233,7 @@ export class MultiplayerManager {
       // Ignore history API errors
     }
 
-    // 1. Same-browser fast local transport (instant discovery for multi-tab & offline play)
+    // 1. Same-browser fast local transport (instant multi-tab sync)
     if (typeof BroadcastChannel !== "undefined") {
       try {
         this.channel = new BroadcastChannel(`snowboard-pose-room-${code}`);
@@ -207,51 +246,14 @@ export class MultiplayerManager {
       }
     }
 
-    // 2. Serverless WebRTC P2P transport via Trystero Nostr relays (works across devices & networks)
-    try {
-      this.room = joinRoom(
-        {
-          appId: APP_ID,
-          identity: "none",
-        },
-        `slope-${code}`
-      );
-
-      this.msgAction = this.room.makeAction("slope");
-
-      this.msgAction.onMessage((data, context) => {
-        if (data && typeof data === "object" && data.senderId && context?.peerId) {
-          this.trysteroPeerToPlayer.set(context.peerId, data.senderId);
-        }
-        this.handleIncomingMessage(data, "webrtc", context?.peerId);
-      });
-
-      this.room.onPeerJoin(({ peerId }) => {
-        this.broadcastPresence(peerId);
-      });
-
-      this.room.onPeerLeave(({ peerId }) => {
-        const playerId = this.trysteroPeerToPlayer.get(peerId);
-        this.trysteroPeerToPlayer.delete(peerId);
-        if (playerId) {
-          const peer = this.peers.get(playerId);
-          // Only remove immediately if the peer wasn't also heard over BroadcastChannel very recently
-          if (peer && peer.transport !== "broadcast") {
-            this.removePeer(playerId);
-          }
-        }
-      });
-
-      this.room.onError((err) => {
-        console.warn("Multiplayer relay notice:", err?.code || err);
-      });
-    } catch (error) {
-      console.warn("WebRTC room initialization failed (local tab sync remains active):", error);
-      this.room = null;
-      this.msgAction = null;
+    // 2. Network transport: try own server WebSocket relay first, auto-fallback to WSS MQTT
+    const ownRelayUrl = getOwnRelayUrl(code);
+    if (ownRelayUrl) {
+      this.connectDirectRelay(ownRelayUrl, code);
+    } else {
+      this.connectMqttFallback(code);
     }
 
-    this.connectionState = "connected";
     this.callbacks.onConnectionStateChanged?.(this.connectionState, code);
 
     // Announce immediately + keep presence alive
@@ -262,10 +264,167 @@ export class MultiplayerManager {
 
     this.cleanupInterval = setInterval(() => {
       this.pruneStalePeers();
-    }, 2000);
+    }, 2500);
 
     this.emitPlayersChanged();
     return { ok: true, code };
+  }
+
+  connectDirectRelay(url, code, isReconnect = false) {
+    if (!this.active || this.roomCode !== code) return;
+    this.cleanupDirectWs();
+
+    let settled = false;
+    try {
+      const ws = new WebSocket(url);
+      this.directWs = ws;
+
+      const probeTimer = setTimeout(() => {
+        if (!settled && !this.directWsConnected && this.directWs === ws) {
+          settled = true;
+          this.cleanupDirectWs();
+          if (!isReconnect) {
+            // Own server WS proxy not enabled yet — seamlessly use mobile-safe WSS MQTT
+            this.connectMqttFallback(code);
+          } else {
+            this.scheduleDirectWsReconnect(url, code);
+          }
+        }
+      }, 2200);
+
+      ws.onopen = () => {
+        if (this.directWs !== ws || !this.active || this.roomCode !== code) {
+          ws.close();
+          return;
+        }
+        settled = true;
+        clearTimeout(probeTimer);
+        this.directWsConnected = true;
+        this.setConnectionState("connected");
+        this.broadcastPresence();
+        setTimeout(() => this.broadcastPresence(), 350);
+      };
+
+      ws.onmessage = (event) => {
+        if (this.directWs !== ws || !this.active) return;
+        try {
+          const parsed = JSON.parse(event.data);
+          this.handleIncomingMessage(parsed, "ws");
+        } catch {
+          // Ignore invalid JSON
+        }
+      };
+
+      ws.onerror = () => {
+        // Handled in onclose
+      };
+
+      ws.onclose = () => {
+        clearTimeout(probeTimer);
+        if (this.directWs !== ws) return;
+        const wasConnected = this.directWsConnected;
+        this.cleanupDirectWs();
+
+        if (!this.active || this.roomCode !== code) return;
+
+        if (!wasConnected && !isReconnect && !settled) {
+          settled = true;
+          // Server /snowboard/ws not configured in nginx yet — immediately fall back to WSS MQTT!
+          this.connectMqttFallback(code);
+        } else if (wasConnected || isReconnect) {
+          this.setConnectionState("reconnecting");
+          this.scheduleDirectWsReconnect(url, code);
+        }
+      };
+    } catch {
+      this.connectMqttFallback(code);
+    }
+  }
+
+  scheduleDirectWsReconnect(url, code) {
+    if (!this.active || this.roomCode !== code || this.directWsReconnectTimer) return;
+    this.directWsReconnectTimer = setTimeout(() => {
+      this.directWsReconnectTimer = null;
+      this.connectDirectRelay(url, code, true);
+    }, 1200);
+  }
+
+  cleanupDirectWs() {
+    this.directWsConnected = false;
+    if (this.directWsReconnectTimer) {
+      clearTimeout(this.directWsReconnectTimer);
+      this.directWsReconnectTimer = null;
+    }
+    if (this.directWs) {
+      const ws = this.directWs;
+      this.directWs = null;
+      try {
+        ws.onopen = null;
+        ws.onmessage = null;
+        ws.onerror = null;
+        ws.onclose = null;
+        ws.close();
+      } catch {
+        // Ignore
+      }
+    }
+  }
+
+  connectMqttFallback(code) {
+    if (!this.active || this.roomCode !== code || this.mqttClient) return;
+
+    const topic = `andywarr-snowboard-pose/v1/${code}`;
+    const clientId = `sb-${this.localId}-${Math.random().toString(36).slice(2, 6)}`;
+
+    this.mqttClient = new MqttWsClient({
+      urls: MQTT_BROKER_URLS,
+      topic,
+      clientId,
+      onOpen: () => {
+        if (!this.active || this.roomCode !== code) return;
+        this.mqttConnected = true;
+        this.setConnectionState("connected");
+        // Send presence immediately + follow-up once subscription settles on broker
+        this.broadcastPresence();
+        setTimeout(() => this.broadcastPresence(), 350);
+      },
+      onClose: () => {
+        this.mqttConnected = false;
+        if (this.active && this.roomCode === code) {
+          this.setConnectionState("reconnecting");
+        }
+      },
+      onMessage: (data) => {
+        this.handleIncomingMessage(data, "mqtt");
+      },
+    });
+    this.mqttClient.connect();
+  }
+
+  handleVisibilityChange() {
+    if (document.visibilityState === "visible") {
+      this.handleResume();
+    }
+  }
+
+  handleResume() {
+    if (!this.active || !this.roomCode) return;
+
+    // On iOS/Android, switching apps to text an invite link suspends WebSockets.
+    // Re-verify connectivity and announce presence immediately on return!
+    if (this.mqttClient) {
+      this.mqttClient.ensureConnected();
+    } else if (this.directWs) {
+      if (this.directWs.readyState !== WebSocket.OPEN && this.directWs.readyState !== WebSocket.CONNECTING) {
+        const url = getOwnRelayUrl(this.roomCode);
+        if (url) this.connectDirectRelay(url, this.roomCode, true);
+      }
+    }
+
+    this.broadcastPresence();
+    setTimeout(() => {
+      if (this.active) this.broadcastPresence();
+    }, 450);
   }
 
   leaveRoom({ silent = false } = {}) {
@@ -294,20 +453,22 @@ export class MultiplayerManager {
       this.channel = null;
     }
 
-    if (this.room) {
-      const roomRef = this.room;
-      this.room = null;
-      this.msgAction = null;
-      Promise.resolve(roomRef.leave()).catch(() => {});
+    this.cleanupDirectWs();
+
+    if (this.mqttClient) {
+      const ref = this.mqttClient;
+      this.mqttClient = null;
+      this.mqttConnected = false;
+      ref.close();
     }
 
-    this.trysteroPeerToPlayer.clear();
     this.peers.clear();
     this.active = false;
     this.roomCode = null;
     this.isHost = false;
     this.round = 1;
     this.localColorIndex = 0;
+    this.localSlotIndex = 0;
     this.connectionState = "idle";
     this.roomSeed = hashStringToSeed(`solo-${Date.now()}-${Math.random()}`);
 
@@ -336,10 +497,10 @@ export class MultiplayerManager {
     }
   }
 
-  sendRaw(payload, targetPeerId = null) {
+  sendRaw(payload) {
     if (!this.active) return;
 
-    if (this.channel && !targetPeerId) {
+    if (this.channel) {
       try {
         this.channel.postMessage(payload);
       } catch {
@@ -347,35 +508,38 @@ export class MultiplayerManager {
       }
     }
 
-    if (this.msgAction) {
+    if (this.directWsConnected && this.directWs && this.directWs.readyState === WebSocket.OPEN) {
       try {
-        const opts = targetPeerId ? { target: targetPeerId } : undefined;
-        Promise.resolve(this.msgAction.send(payload, opts)).catch(() => {});
+        this.directWs.send(JSON.stringify(payload));
       } catch {
-        // Ignore transient send errors
+        // Ignore transient errors
       }
+    }
+
+    if (this.mqttClient && this.mqttConnected) {
+      this.mqttClient.publish(payload);
     }
   }
 
-  broadcastPresence(targetPeerId = null) {
+  broadcastPresence() {
     if (!this.active) return;
-    this.sendRaw(
-      {
-        type: "hello",
-        senderId: this.localId,
-        name: this.localName,
-        joinedAt: this.localJoinedAt,
-        isHost: this.isHost,
-        status: this.localStatus,
-        round: this.round,
-        score: this.localScore,
-        distanceMeters: this.localDistanceMeters,
-      },
-      targetPeerId
-    );
+    this.sendRaw({
+      type: "hello",
+      senderId: this.localId,
+      name: this.localName,
+      joinedAt: this.localJoinedAt,
+      isHost: this.isHost,
+      status: this.localStatus,
+      round: this.round,
+      score: this.localScore,
+      distanceMeters: this.localDistanceMeters,
+    });
   }
 
-  setLocalStatus(status, { score = this.localScore, distanceMeters = this.localDistanceMeters, round = this.round } = {}) {
+  setLocalStatus(
+    status,
+    { score = this.localScore, distanceMeters = this.localDistanceMeters, round = this.round } = {}
+  ) {
     const prevStatus = this.localStatus;
     this.localStatus = status;
     this.localScore = score;
@@ -404,8 +568,8 @@ export class MultiplayerManager {
   broadcastRiderState(state, force = false) {
     if (!this.active) return;
     const now = performance.now();
-    // ~20 Hz streaming updates (50ms) keeps WebRTC silky smooth & lightweight
-    if (!force && now - this.lastStateBroadcastAt < 48) {
+    // ~18-20 Hz streaming updates (52ms) keeps mobile WebSockets smooth & lightweight
+    if (!force && now - this.lastStateBroadcastAt < 52) {
       return;
     }
     this.lastStateBroadcastAt = now;
@@ -439,7 +603,7 @@ export class MultiplayerManager {
     });
   }
 
-  handleIncomingMessage(msg, transport, webrtcPeerId = null) {
+  handleIncomingMessage(msg, transport) {
     if (!this.active || !msg || typeof msg !== "object") return;
     const senderId = msg.senderId;
     if (!senderId || senderId === this.localId) return;
@@ -474,9 +638,7 @@ export class MultiplayerManager {
     }
 
     peer.lastSeen = now;
-    if (transport === "broadcast" || peer.transport !== "broadcast") {
-      peer.transport = transport;
-    }
+    peer.transport = transport;
 
     if (msg.type === "hello") {
       const statusChanged = peer.status !== (msg.status || peer.status);
@@ -494,8 +656,8 @@ export class MultiplayerManager {
       this.recomputeSlots();
 
       if (isNew) {
-        // Reply immediately so the newcomer learns about us right away
-        this.broadcastPresence(webrtcPeerId);
+        // Reply immediately so the newcomer sees us right away
+        this.broadcastPresence();
         this.callbacks.onPlayerJoined?.(this.formatPlayerSummary(peer));
         this.emitPlayersChanged();
       } else if (statusChanged || nameChanged) {
@@ -520,7 +682,6 @@ export class MultiplayerManager {
 
     if (msg.type === "state") {
       if (typeof msg.seq === "number" && msg.seq <= peer.lastSeq) {
-        // Deduplicate messages received over both BroadcastChannel and WebRTC
         return;
       }
       if (typeof msg.seq === "number") {
@@ -557,7 +718,7 @@ export class MultiplayerManager {
 
       if (isNew) {
         this.recomputeSlots();
-        this.broadcastPresence(webrtcPeerId);
+        this.broadcastPresence();
         this.callbacks.onPlayerJoined?.(this.formatPlayerSummary(peer));
         this.emitPlayersChanged();
       } else if (prevStatus !== peer.status) {
@@ -593,8 +754,6 @@ export class MultiplayerManager {
   }
 
   recomputeSlots() {
-    // Sort all participants deterministically (host first, then join time, then ID)
-    // so every player in the room agrees on color assignments and starting lanes.
     const all = [
       {
         id: this.localId,
@@ -688,12 +847,6 @@ export class MultiplayerManager {
     return riding;
   }
 
-  /**
-   * Computes a fair spawn world position:
-   * - If teammates are already riding down the mountain, spawns right beside the pack
-   *   so you immediately shred together (with spawn shield protection).
-   * - Otherwise spawns neatly along the starting line at worldY = 0 spaced by slot.
-   */
   computeSpawnPosition() {
     if (!this.active) {
       return { worldX: 0, worldY: 0, joinedMidRun: false };
@@ -703,7 +856,6 @@ export class MultiplayerManager {
     const slot = this.localSlotIndex || 0;
 
     if (activePeers.length > 0) {
-      // Spawn right beside the median/leading teammate so players immediately ride together
       activePeers.sort((a, b) => b.state.worldY - a.state.worldY);
       const anchor = activePeers[0].state;
       const side = slot % 2 === 0 ? -1 : 1;
@@ -715,7 +867,6 @@ export class MultiplayerManager {
       };
     }
 
-    // Side-by-side starting grid centered around worldX = 0
     const totalPlayers = Math.max(1, this.peers.size + 1);
     const spacing = 64;
     const startX = (slot - (totalPlayers - 1) / 2) * spacing;

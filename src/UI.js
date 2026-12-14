@@ -280,7 +280,7 @@ export class UI {
     return "Ready";
   }
 
-  updateMultiplayerRoster(players, active) {
+  updateMultiplayerRoster(players, active, connectionState = "connected") {
     const localPlayer = players.find((p) => p.isLocal);
     if (this.localColorDot) {
       const dotColor = active && localPlayer ? localPlayer.color : "#f97316";
@@ -311,8 +311,12 @@ export class UI {
     }
 
     if (this.mpPresenceStatus) {
-      if (total <= 1) {
-        this.mpPresenceStatus.textContent = "Share the code or link — waiting for friends to join…";
+      if (connectionState === "connecting") {
+        this.mpPresenceStatus.textContent = "Connecting to room…";
+      } else if (connectionState === "reconnecting") {
+        this.mpPresenceStatus.textContent = "Reconnecting to room…";
+      } else if (total <= 1) {
+        this.mpPresenceStatus.textContent = "Connected • share code or link for friends to join…";
       } else if (remoteRiding.length > 0) {
         this.mpPresenceStatus.textContent = `${total} riders joined • ${remoteRiding[0].name} is on the slope — drop in to shred together!`;
       } else {
